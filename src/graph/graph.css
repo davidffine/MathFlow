@@ -73,7 +73,7 @@
 .graph-expression span {
   color: var(--primary);
   font-size: 21px;
-  font-family: Georgia, serif;
+  font-family: var(--math-font, Georgia, serif);
   white-space: nowrap;
 }
 .graph-expression input {
@@ -82,8 +82,8 @@
   border: 0;
   background: transparent;
   outline: none;
-  font-size: 20px;
-  font-family: ui-monospace, monospace;
+  font-size: 19px;
+  font-family: "JetBrains Mono", ui-monospace, monospace;
   line-height: 1.5;
   color: var(--primary);
   direction: ltr;

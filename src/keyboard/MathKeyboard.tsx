@@ -15,6 +15,12 @@ import {
   AlignCenter,
   TextCursorInput,
   NotebookPen,
+  ChevronLeft,
+  ChevronRight,
+  MoveHorizontal,
+  ArrowLeftToLine,
+  ArrowRightToLine,
+  CopyPlus,
 } from "lucide-react";
 import { Capacitor } from "@capacitor/core";
 import { Keyboard as NativeKeyboard } from "@capacitor/keyboard";
@@ -86,6 +92,15 @@ const directions: Record<Direction, string> = {
   up: "↑ כל הסימנים",
   down: "",
 };
+export type HandMode = "center" | "right" | "left";
+function triggerHaptic(ms = 7) {
+  try {
+    if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function")
+      navigator.vibrate(ms);
+  } catch {
+    // Ignore unsupported vibration APIs.
+  }
+}
 export function MathKeyboard({
   state,
   mode,
@@ -108,6 +123,9 @@ export function MathKeyboard({
   undoAvailable,
   onRedo,
   redoAvailable,
+  handMode = "center",
+  onCycleHandMode,
+  onDuplicateLine,
 }: {
   state: MathState;
   mode: Mode;
@@ -130,6 +148,9 @@ export function MathKeyboard({
   undoAvailable: boolean;
   onRedo: () => void;
   redoAvailable: boolean;
+  handMode?: HandMode;
+  onCycleHandMode?: () => void;
+  onDuplicateLine?: () => void;
 }) {
   const controller = useRef(new GestureController());
   const railDrag = useRef<{
@@ -342,6 +363,7 @@ export function MathKeyboard({
     });
   }
   function run(key: Key, source = "key") {
+    triggerHaptic(6);
     if (key.kind) act({ type: "structure", kind: key.value as "root" }, source);
     else act({ type: "input", latex: key.value }, source);
     remember(key.value);
@@ -449,6 +471,10 @@ export function MathKeyboard({
             suppress.current = false;
             return;
           }
+          if (test === "next") triggerHaptic(11);
+          else if (test === "backspace") triggerHaptic(8);
+          else if (cls.includes("structure") || cls.includes("operator"))
+            triggerHaptic(6);
           action();
         }}
       >
@@ -618,6 +644,7 @@ export function MathKeyboard({
           suppress.current = true;
           e.preventDefault();
           if (alternate) {
+            triggerHaptic(10);
             if (alternate.action) act(alternate.action, flickSource);
             else run(alternate, flickSource);
           } else if (
@@ -625,6 +652,7 @@ export function MathKeyboard({
             keyboardSwipeAction(p.direction) &&
             !p.cancelled
           ) {
+            triggerHaptic(10);
             gesture(p.direction);
             if (p.direction === "up") openPalette();
           }
@@ -648,11 +676,59 @@ export function MathKeyboard({
       <div className="keyboard-head" dir="rtl">
         <div className="context-trail">
           <span className="context-dot" />
-          {["GENERAL", "LOGIC_SET", "AFTER_STRUCTURE"].includes(context)
-            ? frame.label
-            : contextLabel[context]}
+          <span className="context-label">
+            {["GENERAL", "LOGIC_SET", "AFTER_STRUCTURE"].includes(context)
+              ? frame.label
+              : contextLabel[context]}
+          </span>
+        </div>
+        <div
+          className="cursor-stepper"
+          role="group"
+          aria-label="תנועת סמן מדויקת"
+          dir="ltr"
+        >
+          <button
+            type="button"
+            className="cursor-step"
+            aria-label="צעד שמאלה"
+            title="צעד שמאלה"
+            onClick={() => {
+              triggerHaptic(5);
+              act({ type: "previous" }, "stepper");
+            }}
+          >
+            <ChevronLeft size={18} />
+          </button>
+          <button
+            type="button"
+            className="cursor-step"
+            aria-label="צעד ימינה"
+            title="צעד ימינה"
+            onClick={() => {
+              triggerHaptic(5);
+              act({ type: "next" }, "stepper");
+            }}
+          >
+            <ChevronRight size={18} />
+          </button>
         </div>
         <FinalAnswerToggle mode={answerMode} onClick={onBox} />
+        {onDuplicateLine && (
+          <button
+            type="button"
+            className="quiet icon-only duplicate-line-btn"
+            data-testid="duplicate-line"
+            onClick={() => {
+              triggerHaptic(7);
+              onDuplicateLine();
+            }}
+            aria-label="שכפול שורה"
+            title="שכפול השורה לשלב הבא"
+          >
+            <CopyPlus size={17} />
+          </button>
+        )}
         <button
           className="quiet icon-only display-toggle"
           onClick={onDisplay}
@@ -662,7 +738,7 @@ export function MathKeyboard({
           title={display ? "בתוך השורה" : "שורה נפרדת"}
           aria-pressed={display}
         >
-          {display ? <AlignCenter size={20} /> : <TextCursorInput size={20} />}
+          {display ? <AlignCenter size={18} /> : <TextCursorInput size={18} />}
         </button>
         {exercise && (
           <button
@@ -671,7 +747,7 @@ export function MathKeyboard({
             aria-label="עריכת תרגיל"
             title="עריכת תרגיל"
           >
-            <Pencil size={18} />
+            <Pencil size={17} />
           </button>
         )}
       </div>
@@ -1038,13 +1114,13 @@ export function MathKeyboard({
             <span className="next-content">
               <span className="next-copy">
                 <strong>NEXT</strong>
-                <small>{nextHint(state)}</small>
+                <small>{nextHint(state).replace(/\s*↵$/, "")}</small>
               </span>
               <span className="next-icon" aria-hidden="true">
                 {nextWillInsertLine(state) ? (
-                  <CornerDownLeft size={20} strokeWidth={2.4} />
+                  <CornerDownLeft size={19} strokeWidth={2.4} />
                 ) : (
-                  <ArrowRight size={20} strokeWidth={2.4} />
+                  <ArrowRight size={19} strokeWidth={2.4} />
                 )}
               </span>
             </span>,
@@ -1073,7 +1149,7 @@ export function MathKeyboard({
           onClick={exercise ? onExerciseToggle : onExerciseEdit}
           title={exercise ? "הצעות לפי תרגיל" : "הוספת תרגיל"}
         >
-          <NotebookPen size={19} />
+          <NotebookPen size={18} />
         </button>
         <button
           className="catalog-trigger"
@@ -1081,9 +1157,43 @@ export function MathKeyboard({
           aria-label={palette ? "חזרה למקשים" : "כל הסימנים"}
           onClick={() => (palette ? closePalette() : openPalette())}
         >
-          {palette ? <X size={17} /> : <Search size={17} />}{" "}
-          <span>{palette ? "חזרה למקשים" : "סימנים"}</span>
+          {palette ? <X size={17} /> : <Search size={17} />}
+          <span>{palette ? "מקשים" : "סימנים"}</span>
         </button>
+        {onCycleHandMode && !palette && (
+          <button
+            type="button"
+            className={`hand-mode-toggle${handMode !== "center" ? " selected" : ""}`}
+            data-testid="hand-mode-toggle"
+            aria-label={
+              handMode === "center"
+                ? "מצב יד אחת: עברו לצד ימין"
+                : handMode === "right"
+                  ? "מצב יד אחת ימין: עברו לצד שמאל"
+                  : "מצב יד אחת שמאל: חזרו למרכז"
+            }
+            title={
+              handMode === "center"
+                ? "יד אחת"
+                : handMode === "right"
+                  ? "צד ימין"
+                  : "צד שמאל"
+            }
+            aria-pressed={handMode !== "center"}
+            onClick={() => {
+              triggerHaptic(6);
+              onCycleHandMode();
+            }}
+          >
+            {handMode === "right" ? (
+              <ArrowRightToLine size={17} />
+            ) : handMode === "left" ? (
+              <ArrowLeftToLine size={17} />
+            ) : (
+              <MoveHorizontal size={17} />
+            )}
+          </button>
+        )}
         <div
           className="history-controls"
           role="group"
@@ -1096,9 +1206,12 @@ export function MathKeyboard({
             aria-label="בטל פעולה"
             title="בטל פעולה"
             disabled={!undoAvailable}
-            onClick={onUndo}
+            onClick={() => {
+              triggerHaptic(6);
+              onUndo();
+            }}
           >
-            <Undo2 size={20} />
+            <Undo2 size={18} />
           </button>
           <button
             type="button"
@@ -1107,9 +1220,12 @@ export function MathKeyboard({
             aria-label="בצע שוב"
             title="בצע שוב"
             disabled={!redoAvailable}
-            onClick={onRedo}
+            onClick={() => {
+              triggerHaptic(6);
+              onRedo();
+            }}
           >
-            <Redo2 size={20} />
+            <Redo2 size={18} />
           </button>
         </div>
         {backAvailable && (
@@ -1119,7 +1235,7 @@ export function MathKeyboard({
             aria-label="חזרה למצב מקלדת קודם"
             title="מצב קודם"
           >
-            <RotateCcw size={18} />
+            <RotateCcw size={17} />
           </button>
         )}
       </div>

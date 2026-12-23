@@ -4,9 +4,9 @@ export default defineConfig({
   plugins: [react()],
   server: {
     host: "0.0.0.0",
-    port: 4173,
+    port: 3000,
     strictPort: true,
-    allowedHosts: ["terminal.local"],
+    allowedHosts: true,
   },
   build: { chunkSizeWarningLimit: 1200 },
 });

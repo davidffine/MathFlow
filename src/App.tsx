@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   EditorContent,
   useEditor,
@@ -19,6 +19,7 @@ import {
   Italic,
   Underline,
   ImagePlus,
+  Plus,
   FileDown,
   MoreHorizontal,
   Check,
@@ -32,6 +33,15 @@ import {
   RemoveFormatting,
   ChartNoAxesCombined,
   NotebookPen,
+  BookOpen,
+  LayoutGrid,
+  Sparkles,
+  FlaskConical,
+  ListChecks,
+  PenTool,
+  FileText,
+  Sun,
+  Moon,
 } from "lucide-react";
 import { FlowContext, type FlowAPI } from "./editor/FlowContext";
 import { mathCaretKey, mathCaretPlugin } from "./editor/MathCaret";
@@ -54,8 +64,10 @@ import {
   MathExpression,
   FinalAnswer,
   FontSize,
+  Highlight,
   FlowImage,
 } from "./editor/extensions";
+import { duplicateActiveParagraph } from "./editor/duplicateLine";
 import {
   MathGlyph,
   glyphForLatex,
@@ -86,13 +98,46 @@ import {
   type MathAction,
 } from "./navigation/SmartNextEngine";
 import { ModeController, predict } from "./context/KeyboardContextEngine";
-import { MathKeyboard } from "./keyboard/MathKeyboard";
+import { MathKeyboard, type HandMode } from "./keyboard/MathKeyboard";
 import type { Direction } from "./keyboard/GestureController";
 import {
   PersistenceService,
   signature,
   type FlowDocument,
+  type PageDensity,
+  type PaperStyle,
+  type StepBlock,
+  type StepLayout,
 } from "./persistence/PersistenceService";
+import { NotebookDrawer } from "./workspace/NotebookDrawer";
+import { StudioSheet, type StudioTab } from "./workspace/StudioSheet";
+import { StepBoard } from "./workspace/StepBoard";
+import { SketchCanvas } from "./workspace/SketchCanvas";
+import { MathLabPanel } from "./workspace/MathLabPanel";
+import { SlashMenu } from "./workspace/SlashMenu";
+import {
+  clearUserScrollGuard,
+  ensureActiveMathCursorVisible,
+  ensureElementVisible,
+  ensureRectVisible,
+  installUserScrollGuard,
+} from "./editor/keepCursorVisible";
+import {
+  filterSlashCommands,
+  type SlashCommandId,
+} from "./lab/smartInput";
+import {
+  MARKER_OPTIONS,
+  PAPER_OPTIONS,
+  makeMathNodeFromItems,
+  makeMathNodeFromLatex,
+  readCustomSnippets,
+  saveCustomSnippets,
+  type DisplayAlign,
+  type ExerciseTemplate,
+  type MarkerColor,
+  type QuickSnippet,
+} from "./workspace/templates";
 import { HistoryService } from "./persistence/HistoryService";
 import { InteractionTelemetry } from "./telemetry/InteractionTelemetry";
 import { renderPdfDocument } from "./pdf/PdfRenderer";
@@ -105,11 +150,14 @@ import {
 } from "@capacitor/camera";
 import { Keyboard as NativeKeyboard } from "@capacitor/keyboard";
 const storage = new PersistenceService();
-function newDocument(): FlowDocument {
+function newDocument(course = "", paperStyle: PaperStyle = "blank"): FlowDocument {
   return {
     schemaVersion: 1,
     id: uid(),
     title: "מחברת חדשה",
+    course,
+    paperStyle,
+    pageDensity: "comfortable",
     updatedAt: Date.now(),
     content: { type: "doc", content: [{ type: "paragraph" }] },
   };
@@ -168,7 +216,82 @@ function Workspace({
     [pdfBusy, setPdfBusy] = useState(false),
     [debug, setDebug] = useState(
       new URLSearchParams(location.search).has("debug"),
-    );
+    ),
+    [notebooksOpen, setNotebooksOpen] = useState(false),
+    [notebooksList, setNotebooksList] = useState<FlowDocument[]>([]),
+    [studioOpen, setStudioOpen] = useState(false),
+    [studioTab, setStudioTab] = useState<StudioTab>("paper"),
+    [course, setCourse] = useState(initial.course || ""),
+    [paperStyle, setPaperStyle] = useState<PaperStyle>(
+      initial.paperStyle || "blank",
+    ),
+    [pageDensity, setPageDensity] = useState<PageDensity>(
+      initial.pageDensity || "comfortable",
+    ),
+    [customSnippets, setCustomSnippets] = useState<QuickSnippet[]>(
+      readCustomSnippets,
+    ),
+    [workspaceMode, setWorkspaceMode] = useState<"notebook" | "steps" | "sketch">("notebook"),
+    workspaceModeRef = useRef(workspaceMode),
+    [steps, setSteps] = useState<StepBlock[]>(initial.steps || []),
+    [stepLayout, setStepLayout] = useState<StepLayout>(
+      initial.stepLayout || "stack",
+    ),
+    [labOpen, setLabOpen] = useState(false),
+    [labExpr, setLabExpr] = useState("x^2 - 4x + 3"),
+    [slashState, setSlashState] = useState<{
+      open: boolean;
+      query: string;
+      from: number;
+      x: number;
+      y: number;
+      index: number;
+    }>({ open: false, query: "", from: 0, x: 0, y: 0, index: 0 }),
+    [quickSheetOpen, setQuickSheetOpen] = useState(false),
+    [handMode, setHandMode] = useState<HandMode>(() => {
+      try {
+        const saved = localStorage.getItem("mathflow.hand-mode.v1");
+        return saved === "right" || saved === "left" ? saved : "center";
+      } catch {
+        return "center";
+      }
+    }),
+    [theme, setTheme] = useState<"light" | "dark">(() => {
+      try {
+        return localStorage.getItem("mathflow.theme.v1") === "light"
+          ? "light"
+          : "dark";
+      } catch {
+        return "dark";
+      }
+    });
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) {
+      meta.setAttribute("content", theme === "dark" ? "#060a12" : "#eef4fa");
+    }
+    try {
+      localStorage.setItem("mathflow.theme.v1", theme);
+    } catch {
+      // Ignore unavailable storage.
+    }
+  }, [theme]);
+  function toggleTheme() {
+    setTheme((prev) => (prev === "dark" ? "light" : "dark"));
+  }
+  function cycleHandMode() {
+    setHandMode((prev) => {
+      const next: HandMode =
+        prev === "center" ? "right" : prev === "right" ? "left" : "center";
+      try {
+        localStorage.setItem("mathflow.hand-mode.v1", next);
+      } catch {
+        // Ignore unavailable storage.
+      }
+      return next;
+    });
+  }
   const doc = useRef(initial),
     history = useRef(new HistoryService(initial, signature)),
     sessions = useRef(new Map<string, MathState>()),
@@ -257,6 +380,499 @@ function Workspace({
     setSaveStatus("saving");
     clearTimeout(saveTimer.current);
     saveTimer.current = setTimeout(() => void saveNow(), 280);
+    bump();
+  }
+  async function refreshNotebooks() {
+    try {
+      const list = await storage.list();
+      setNotebooksList(list);
+    } catch {
+      notify("לא ניתן לטעון את רשימת המחברות");
+    }
+  }
+  function openNotebooks() {
+    setMenu(false);
+    void refreshNotebooks();
+    setNotebooksOpen(true);
+  }
+  function openStudio(tab: StudioTab = "paper") {
+    setMenu(false);
+    setStudioTab(tab);
+    setStudioOpen(true);
+  }
+  function persistMeta(
+    patch: Partial<Pick<FlowDocument, "course" | "paperStyle" | "pageDensity">>,
+  ) {
+    doc.current = {
+      ...doc.current,
+      ...patch,
+      updatedAt: Date.now(),
+    };
+    if (patch.course !== undefined) setCourse(patch.course);
+    if (patch.paperStyle !== undefined) setPaperStyle(patch.paperStyle);
+    if (patch.pageDensity !== undefined) setPageDensity(patch.pageDensity);
+    history.current.record(doc.current, "meta");
+    setSaveStatus("saving");
+    clearTimeout(saveTimer.current);
+    saveTimer.current = setTimeout(() => void saveNow(), 200);
+    bump();
+  }
+  function persistSteps(next: StepBlock[]) {
+    setSteps(next);
+    doc.current = {
+      ...doc.current,
+      steps: next,
+      updatedAt: Date.now(),
+    };
+    history.current.record(doc.current, "steps");
+    setSaveStatus("saving");
+    clearTimeout(saveTimer.current);
+    saveTimer.current = setTimeout(() => void saveNow(), 240);
+    bump();
+  }
+  function persistStepLayout(next: StepLayout) {
+    setStepLayout(next);
+    doc.current = {
+      ...doc.current,
+      stepLayout: next,
+      updatedAt: Date.now(),
+    };
+    history.current.record(doc.current, "steps:layout");
+    setSaveStatus("saving");
+    clearTimeout(saveTimer.current);
+    saveTimer.current = setTimeout(() => void saveNow(), 200);
+    bump();
+  }
+  function exportStepsToNotebook(boardSteps: StepBlock[]) {
+    if (!editor || !boardSteps.length) return;
+    const blocks: JSONContent[] = boardSteps.flatMap((block): JSONContent[] => {
+      if (block.role === "note") {
+        return block.latex.trim()
+          ? [
+              {
+                type: "paragraph",
+                content: [
+                  {
+                    type: "text",
+                    text: "הערה: ",
+                    marks: [{ type: "bold" }, { type: "highlight", attrs: { color: "yellow" } }],
+                  },
+                  { type: "text", text: block.latex.trim() },
+                ],
+              },
+            ]
+          : [];
+      }
+      const out: JSONContent[] = [];
+      if (block.role === "given") {
+        out.push({
+          type: "paragraph",
+          content: [
+            {
+              type: "text",
+              text: block.reason ? `נתון (${block.reason}):` : "נתון:",
+              marks: [{ type: "bold" }, { type: "highlight", attrs: { color: "blue" } }],
+            },
+          ],
+        });
+      } else if (block.role === "answer") {
+        out.push({
+          type: "paragraph",
+          content: [
+            {
+              type: "text",
+              text: block.reason ? `תשובה סופית (${block.reason}):` : "תשובה סופית:",
+              marks: [{ type: "bold" }, { type: "highlight", attrs: { color: "green" } }],
+            },
+          ],
+        });
+      } else if (block.reason.trim()) {
+        out.push({
+          type: "paragraph",
+          content: [
+            {
+              type: "text",
+              text: `← ${block.reason.trim()}`,
+              marks: [{ type: "italic" }],
+            },
+          ],
+        });
+      }
+      if (block.latex.trim()) {
+        const expr =
+          block.role === "answer" && !block.latex.includes("\\boxed")
+            ? `\\boxed{${block.latex.trim()}}`
+            : block.latex.trim();
+        const mathNode = makeMathNodeFromLatex(expr, true, "center");
+        out.push({
+          type: "paragraph",
+          content: [mathNode],
+        });
+      }
+      return out;
+    });
+    if (!blocks.length) return;
+    reason.current = "export-steps";
+    editor.chain().focus("end").insertContent(blocks).run();
+    setWorkspaceMode("notebook");
+    notify("לוח השלבים שולב במחברת A4");
+  }
+  function sendLatexToLab(expr: string) {
+    setLabExpr(expr);
+    setLabOpen(true);
+  }
+  function insertLabFormula(expr: string) {
+    if (!editor || !expr.trim()) return;
+    const nodeJson = makeMathNodeFromLatex(expr.trim(), true, "center");
+    const newId = String(nodeJson.attrs?.id || uid());
+    const tree = nodeJson.attrs?.tree as Sequence;
+    sessions.current.set(newId, editableState(tree));
+    setWorkspaceMode("notebook");
+    reason.current = "lab-formula";
+    editor.chain().focus("end").insertContent({ type: "paragraph", content: [nodeJson] }).run();
+    activate(newId, tree);
+    notify("הנוסחה נוספה מהמעבדה");
+  }
+  function insertLabStep(expr: string) {
+    if (!expr.trim()) return;
+    const next: StepBlock[] = [
+      ...steps,
+      {
+        id: uid(),
+        role: steps.length === 0 ? "given" : "step",
+        latex: expr.trim(),
+        reason: "מהמעבדה",
+        width: "full",
+      },
+    ];
+    persistSteps(next);
+    setWorkspaceMode("steps");
+    notify("נוסף ללוח השלבים");
+  }
+  const slashRef = useRef(slashState);
+  slashRef.current = slashState;
+  const slashItems = useMemo(
+    () => (slashState.open ? filterSlashCommands(slashState.query) : []),
+    [slashState.open, slashState.query],
+  );
+  const allQuickCommands = useMemo(() => filterSlashCommands(""), []);
+  const slashItemsRef = useRef(slashItems);
+  slashItemsRef.current = slashItems;
+  function closeSlashMenu() {
+    if (slashRef.current.open) {
+      setSlashState((prev) => (prev.open ? { ...prev, open: false, index: 0 } : prev));
+    }
+    setQuickSheetOpen(false);
+  }
+  function executeSlashCommand(id: SlashCommandId) {
+    const ed = editorRef.current;
+    const current = slashRef.current;
+    setSlashState({ open: false, query: "", from: 0, x: 0, y: 0, index: 0 });
+    setQuickSheetOpen(false);
+    if (ed && current.open) {
+      const to = ed.state.selection.from;
+      const from = Math.max(0, Math.min(current.from, to));
+      if (to > from) {
+        reason.current = "slash-command";
+        ed.chain().focus().deleteRange({ from, to }).run();
+      }
+    }
+    switch (id) {
+      case "math-inline":
+        resumeMath();
+        break;
+      case "math-display":
+        insertMath(true);
+        break;
+      case "fraction":
+        insertMath(false);
+        requestAnimationFrame(() =>
+          act({ type: "structure", kind: "fraction" }, "slash-menu"),
+        );
+        break;
+      case "root":
+        insertMath(false);
+        requestAnimationFrame(() =>
+          act({ type: "structure", kind: "root" }, "slash-menu"),
+        );
+        break;
+      case "steps":
+        setWorkspaceMode("steps");
+        break;
+      case "sketch":
+        setWorkspaceMode("sketch");
+        break;
+      case "lab":
+        setLabOpen(true);
+        break;
+      case "graph":
+        openGraph();
+        break;
+      case "exercise":
+        openExercise();
+        break;
+      case "templates":
+        openStudio("templates");
+        break;
+    }
+  }
+  const slashExecRef = useRef(executeSlashCommand);
+  slashExecRef.current = executeSlashCommand;
+  function syncFlowTriggers(ed: Editor) {
+    if (keyMode.current !== "text" || !ed.state.selection.empty) {
+      closeSlashMenu();
+      return;
+    }
+    const { $from, from } = ed.state.selection;
+    if (!$from.parent.isTextblock) {
+      closeSlashMenu();
+      return;
+    }
+    const before = $from.parent.textBetween(0, $from.parentOffset, "\n", "\0");
+    // Instant $$ -> centered display math trigger
+    if (before.endsWith("$$")) {
+      closeSlashMenu();
+      reason.current = "trigger:display-math";
+      ed.chain().focus().deleteRange({ from: from - 2, to: from }).run();
+      insertMath(true);
+      return;
+    }
+    // Slash command trigger at start of line or right after whitespace
+    const match = before.match(/(?:^|\s)(\/([^\s\/]{0,18}))$/);
+    if (match) {
+      const token = match[1];
+      const query = match[2] || "";
+      const items = filterSlashCommands(query);
+      if (items.length === 0) {
+        closeSlashMenu();
+        return;
+      }
+      const triggerFrom = from - token.length;
+      try {
+        const coords = ed.view.coordsAtPos(from);
+        setSlashState((prev) => ({
+          open: true,
+          query,
+          from: triggerFrom,
+          x: coords.left,
+          y: coords.bottom,
+          index: prev.open && prev.query === query ? Math.min(prev.index, items.length - 1) : 0,
+        }));
+      } catch {
+        closeSlashMenu();
+      }
+    } else {
+      closeSlashMenu();
+    }
+  }
+  function loadIntoWorkspace(next: FlowDocument) {
+    if (!editor) return;
+    closeAnswerSlider();
+    textReturn.current = null;
+    sessions.current.clear();
+    formulaModes.current.clear();
+    active.current = null;
+    setActiveId(null);
+    keyMode.current = "text";
+    setKeyboard("text");
+    restoring.current = true;
+    const migrated = { ...next, content: migrateInlineMath(next.content) };
+    doc.current = migrated;
+    history.current = new HistoryService(migrated, signature);
+    setTitle(migrated.title);
+    setCourse(migrated.course || "");
+    setPaperStyle(migrated.paperStyle || "blank");
+    setPageDensity(migrated.pageDensity || "comfortable");
+    setSteps(migrated.steps || []);
+    setStepLayout(migrated.stepLayout || "stack");
+    setExercise(migrated.exerciseProfile || null);
+    editor.commands.setContent(migrated.content, { emitUpdate: false });
+    restoring.current = false;
+    bump();
+  }
+  async function switchNotebook(id: string) {
+    if (id === doc.current.id) {
+      setNotebooksOpen(false);
+      return;
+    }
+    await saveNow();
+    const target = await storage.setCurrent(id);
+    if (!target) {
+      notify("המחברת לא נמצאה");
+      return;
+    }
+    loadIntoWorkspace(target);
+    setNotebooksOpen(false);
+    notify(`נפתחה: ${target.title || "מחברת"}`);
+  }
+  async function createNotebook(
+    courseName = "",
+    customDoc?: FlowDocument,
+  ) {
+    await saveNow();
+    const created = customDoc || newDocument(courseName, paperStyle);
+    await storage.save(created);
+    loadIntoWorkspace(created);
+    await refreshNotebooks();
+    setNotebooksOpen(false);
+    setStudioOpen(false);
+    notify(customDoc ? `נפתחה תבנית: ${created.title}` : "מחברת חדשה מוכנה");
+  }
+  async function duplicateNotebook(source: FlowDocument) {
+    const copy: FlowDocument = {
+      ...structuredClone(source),
+      id: uid(),
+      title: `${source.title || "מחברת"} (עותק)`,
+      updatedAt: Date.now(),
+    };
+    await storage.save(copy);
+    await refreshNotebooks();
+    notify("המחברת שוכפלה");
+  }
+  async function deleteNotebook(id: string) {
+    await storage.remove(id);
+    const remaining = await storage.list();
+    setNotebooksList(remaining);
+    if (id === doc.current.id) {
+      if (remaining.length) {
+        await storage.setCurrent(remaining[0].id);
+        loadIntoWorkspace(remaining[0]);
+      } else {
+        const fresh = newDocument();
+        await storage.save(fresh);
+        loadIntoWorkspace(fresh);
+        setNotebooksList([fresh]);
+      }
+    }
+    notify("המחברת נמחקה");
+  }
+  async function renameNotebookCourse(id: string, nextCourse: string) {
+    if (id === doc.current.id) {
+      persistMeta({ course: nextCourse });
+      await saveNow();
+    } else {
+      const target = await storage.get(id);
+      if (!target) return;
+      const updated = { ...target, course: nextCourse, updatedAt: Date.now() };
+      const currentSnap = doc.current;
+      await storage.save(updated);
+      await storage.save(currentSnap);
+    }
+    await refreshNotebooks();
+  }
+  function applyTemplate(template: ExerciseTemplate, mode: "append" | "new") {
+    if (mode === "new") {
+      const built: FlowDocument = {
+        schemaVersion: 1,
+        id: uid(),
+        title: template.title,
+        course: template.course,
+        paperStyle: template.paperStyle,
+        pageDensity,
+        updatedAt: Date.now(),
+        content: template.build(),
+      };
+      void createNotebook(template.course, built);
+      return;
+    }
+    if (!editor) return;
+    const content = template.build().content || [];
+    reason.current = "template";
+    editor
+      .chain()
+      .focus("end")
+      .insertContent(content)
+      .run();
+    if (paperStyle === "blank") {
+      persistMeta({ paperStyle: template.paperStyle });
+    }
+    if (!course) {
+      persistMeta({ course: template.course });
+    }
+    setStudioOpen(false);
+    notify(`נוספה תבנית: ${template.title}`);
+  }
+  function insertSnippet(snippet: QuickSnippet) {
+    if (!editor) return;
+    const nodeJson = snippet.buildItems
+      ? makeMathNodeFromItems(snippet.buildItems(), snippet.display, "center")
+      : makeMathNodeFromLatex(snippet.latex, snippet.display, "center");
+    const newId = String(nodeJson.attrs?.id || uid());
+    const tree = nodeJson.attrs?.tree as Sequence;
+    sessions.current.set(newId, editableState(tree));
+    setStudioOpen(false);
+    reason.current = "insert-snippet";
+    if (snippet.display) {
+      editor
+        .chain()
+        .focus()
+        .insertContent({
+          type: "paragraph",
+          content: [nodeJson],
+        })
+        .run();
+    } else {
+      editor.chain().focus().insertContent(nodeJson).run();
+    }
+    activate(newId, tree);
+    notify(`נוסף: ${snippet.label}`);
+  }
+  function addCustomSnippet(snippet: QuickSnippet) {
+    setCustomSnippets((prev) => {
+      const next = [snippet, ...prev].slice(0, 30);
+      saveCustomSnippets(next);
+      return next;
+    });
+    notify("הנוסחה נשמרה");
+  }
+  function deleteCustomSnippet(id: string) {
+    setCustomSnippets((prev) => {
+      const next = prev.filter((item) => item.id !== id);
+      saveCustomSnippets(next);
+      return next;
+    });
+  }
+  function duplicateLine() {
+    if (!editor) return;
+    history.current.breakGroup();
+    reason.current = "duplicate-line";
+    const result = duplicateActiveParagraph(editor, active.current);
+    if (!result) return;
+    if (result.activatedMath) {
+      const { id, state } = result.activatedMath;
+      sessions.current.set(id, state);
+      activate(id, state.root);
+    } else {
+      editor.view.focus();
+    }
+    history.current.breakGroup();
+    notify("השורה שוכפלה");
+  }
+  function toggleHighlight(color: Exclude<MarkerColor, "none">) {
+    if (!editor) return;
+    const current = editor.getAttributes("highlight").color;
+    format(() => {
+      if (editor.isActive("highlight") && current === color) {
+        editor.chain().focus().unsetMark("highlight").run();
+      } else {
+        editor.chain().focus().setMark("highlight", { color }).run();
+      }
+    });
+  }
+  function setDisplayAlign(align: DisplayAlign) {
+    const id = active.current;
+    const p = id ? positionOf(id) : null;
+    if (p === null || !editor) return;
+    const n = editor.state.doc.nodeAt(p);
+    if (!n) return;
+    reason.current = "format:align";
+    editor.view.dispatch(
+      editor.state.tr.setNodeMarkup(p, undefined, {
+        ...n.attrs,
+        display: true,
+        align,
+      }),
+    );
     bump();
   }
   function openExercise() {
@@ -351,17 +967,52 @@ function Workspace({
       MathGlyph,
       FinalAnswer,
       FontSize,
+      Highlight,
       FlowImage.configure({ allowBase64: false }),
     ],
     content: initial.content,
     editorProps: {
       attributes: {
         class: "document-body",
-        dir: "auto",
+        dir: "rtl",
         "aria-label": "דף כתיבה",
         spellcheck: "false",
       },
       handleKeyDown: (_view, event) => {
+        if (slashRef.current.open && slashItemsRef.current.length > 0) {
+          if (event.key === "ArrowDown") {
+            event.preventDefault();
+            setSlashState((prev) => ({
+              ...prev,
+              index: (prev.index + 1) % slashItemsRef.current.length,
+            }));
+            return true;
+          }
+          if (event.key === "ArrowUp") {
+            event.preventDefault();
+            const len = slashItemsRef.current.length;
+            setSlashState((prev) => ({
+              ...prev,
+              index: (prev.index - 1 + len) % len,
+            }));
+            return true;
+          }
+          if (event.key === "Enter" || event.key === "Tab") {
+            const chosen =
+              slashItemsRef.current[slashRef.current.index] ??
+              slashItemsRef.current[0];
+            if (chosen) {
+              event.preventDefault();
+              slashExecRef.current(chosen.id);
+              return true;
+            }
+          }
+          if (event.key === "Escape") {
+            event.preventDefault();
+            closeSlashMenu();
+            return true;
+          }
+        }
         if (
           event.key === "Backspace" &&
           keyMode.current === "text" &&
@@ -428,10 +1079,26 @@ function Workspace({
       )
         textReturn.current = null;
       if (!restoring.current) updateDocument(ed.getJSON(), reason.current);
+      if (!restoring.current && reason.current === "typing:text") {
+        syncFlowTriggers(ed);
+      } else if (reason.current !== "slash-command") {
+        closeSlashMenu();
+      }
+      if (!restoring.current) {
+        const explicitAction =
+          reason.current.startsWith("typing:") ||
+          reason.current === "structure" ||
+          reason.current === "navigation" ||
+          reason.current === "insert-math" ||
+          reason.current === "duplicate-line";
+        scheduleRevealCursor(explicitAction);
+      }
       reason.current = "typing:text";
     },
     onSelectionUpdate: ({ editor: ed }) => {
       closeAnswerSlider();
+      if (slashRef.current.open) syncFlowTriggers(ed);
+      scheduleRevealCursor(false);
       const returning = textReturn.current;
       if (
         keyMode.current === "text" &&
@@ -782,6 +1449,7 @@ function Workspace({
       }
     }
     recompute(inlineMathState(editor.state.doc, editor.state.selection.from));
+    scheduleRevealCursor(true);
   }
   function act(action: MathAction, source = "key") {
     closeAnswerSlider();
@@ -866,6 +1534,7 @@ function Workspace({
             ? "structure"
             : "navigation",
     );
+    scheduleRevealCursor(true);
   }
   function acceptCalculation() {
     if (!editor || keyMode.current !== "math") return;
@@ -1024,6 +1693,11 @@ function Workspace({
     doc.current = d;
     setExercise(d.exerciseProfile || null);
     setTitle(d.title);
+    setCourse(d.course || "");
+    setPaperStyle(d.paperStyle || "blank");
+    setPageDensity(d.pageDensity || "comfortable");
+    setSteps(d.steps || []);
+    setStepLayout(d.stepLayout || "stack");
     editor.commands.setContent(d.content, { emitUpdate: false });
     const restoredPosition = previousId ? positionOf(previousId) : null;
     if (
@@ -1102,7 +1776,50 @@ function Workspace({
     };
   }, []);
   useEffect(() => {
+    if (!menu) return;
+    function dismiss(e: PointerEvent) {
+      if (!(e.target as HTMLElement)?.closest(".menu-anchor")) setMenu(false);
+    }
+    window.addEventListener("pointerdown", dismiss);
+    return () => window.removeEventListener("pointerdown", dismiss);
+  }, [menu]);
+  workspaceModeRef.current = workspaceMode;
+  function scheduleRevealCursor(force = false) {
+    if (force) clearUserScrollGuard();
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        if (workspaceModeRef.current === "steps") {
+          const el = document.activeElement;
+          if (el && el.closest(".step-board")) {
+            ensureElementVisible(el, { force, padding: 20 });
+          }
+          return;
+        }
+        if (workspaceModeRef.current !== "notebook") return;
+        if (
+          keyMode.current === "math" &&
+          ensureActiveMathCursorVisible({ force })
+        ) {
+          return;
+        }
+        const ed = editorRef.current;
+        if (!ed || !ed.view) return;
+        try {
+          const coords = ed.view.coordsAtPos(ed.state.selection.from);
+          ensureRectVisible(
+            { top: coords.top, bottom: coords.bottom },
+            { force, padding: 24 },
+          );
+        } catch {
+          // Ignore detached selection coordinates during teardown.
+        }
+      });
+    });
+  }
+  useEffect(() => installUserScrollGuard(), []);
+  useEffect(() => {
     const view = window.visualViewport;
+    let lastInset = -1;
     function resize() {
       const inset = view
         ? Math.max(0, window.innerHeight - view.height - view.offsetTop)
@@ -1111,6 +1828,10 @@ function Workspace({
         "--native-inset",
         `${inset}px`,
       );
+      if (lastInset >= 0 && Math.abs(inset - lastInset) > 20) {
+        scheduleRevealCursor(false);
+      }
+      lastInset = inset;
     }
     view?.addEventListener("resize", resize);
     view?.addEventListener("scroll", resize);
@@ -1122,9 +1843,49 @@ function Workspace({
   }, []);
   useEffect(() => {
     function keydown(e: KeyboardEvent) {
-      if (pdf || help || imageMenu || graphOpen || exerciseOpen) return;
+      if (pdf || help || imageMenu || graphOpen || exerciseOpen || notebooksOpen || studioOpen) return;
+      // Global zero-friction workspace mode switching (works even while editing)
+      if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+        if (e.code === "Digit1") {
+          e.preventDefault();
+          closeSlashMenu();
+          setWorkspaceMode("notebook");
+          return;
+        }
+        if (e.code === "Digit2") {
+          e.preventDefault();
+          closeSlashMenu();
+          setWorkspaceMode("steps");
+          return;
+        }
+        if (e.code === "Digit3") {
+          e.preventDefault();
+          closeSlashMenu();
+          setWorkspaceMode("sketch");
+          return;
+        }
+        if (e.code === "KeyL") {
+          e.preventDefault();
+          setLabOpen((v) => !v);
+          return;
+        }
+      }
+      if (workspaceMode !== "notebook") return;
       // Search, title and native IME fields own their typing and history keys.
       if ((e.target as HTMLElement)?.closest("input, textarea, select")) return;
+      // Instant Text <-> Math toggle (Ctrl+M / Cmd+M or Ctrl+E / Cmd+E)
+      if (
+        (e.ctrlKey || e.metaKey) &&
+        !e.altKey &&
+        !e.shiftKey &&
+        (e.code === "KeyM" || e.code === "KeyE")
+      ) {
+        e.preventDefault();
+        closeSlashMenu();
+        if (keyMode.current === "math") returnToText();
+        else resumeMath();
+        return;
+      }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
         e.preventDefault();
         e.stopPropagation();
@@ -1188,12 +1949,7 @@ function Workspace({
     return () => window.removeEventListener("keydown", keydown, true);
   });
   useEffect(() => {
-    if (keyboard === "math")
-      requestAnimationFrame(() =>
-        document
-          .querySelector(".active-math")
-          ?.scrollIntoView({ block: "nearest", behavior: "smooth" }),
-      );
+    if (keyboard === "math") scheduleRevealCursor(true);
   }, [keyboard, activeId]);
   useEffect(() => {
     if (editor)
@@ -1516,24 +2272,72 @@ function Workspace({
     <FlowContext.Provider value={api}>
       <div
         ref={appRef}
-        className={`app ${keyboard === "math" ? "math-open" : ""}`}
+        className={`app ${keyboard === "math" && workspaceMode === "notebook" ? "math-open" : ""} mode-${workspaceMode}${labOpen ? " lab-open" : ""}`}
+        data-hand={handMode}
       >
         <header className="app-header">
-          <div className="brand" aria-label="MathFlow">
-            <img className="logo-mark" src="/app-logo.png" alt="" />
-            <span>
-              Math<span className="brand-light">Flow</span>
-            </span>
+          <div className="header-start">
+            <div className="brand" aria-label="MathFlow">
+              <img className="logo-mark" src="/app-logo.png" alt="" />
+              <span>
+                Math<span className="brand-light">Flow</span>
+              </span>
+            </div>
+            <button
+              type="button"
+              className="notebooks-button"
+              data-testid="open-notebooks"
+              aria-label="המחברות שלי"
+              onClick={openNotebooks}
+            >
+              <BookOpen size={16} />
+              <span>מחברות</span>
+            </button>
           </div>
+          <nav className="mode-switcher" role="tablist" aria-label="מצבי עבודה">
+            <button
+              type="button"
+              role="tab"
+              data-testid="mode-notebook"
+              aria-selected={workspaceMode === "notebook"}
+              className={workspaceMode === "notebook" ? "active" : ""}
+              onClick={() => setWorkspaceMode("notebook")}
+            >
+              <FileText size={15} />
+              <span>מחברת</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              data-testid="mode-steps"
+              aria-selected={workspaceMode === "steps"}
+              className={workspaceMode === "steps" ? "active" : ""}
+              onClick={() => setWorkspaceMode("steps")}
+            >
+              <ListChecks size={15} />
+              <span>לוח שלבים</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              data-testid="mode-sketch"
+              aria-selected={workspaceMode === "sketch"}
+              className={workspaceMode === "sketch" ? "active" : ""}
+              onClick={() => setWorkspaceMode("sketch")}
+            >
+              <PenTool size={15} />
+              <span>שרטוט</span>
+            </button>
+          </nav>
           <div className="header-actions">
             <span className={`save-state ${saveStatus}`} role="status">
               {saveStatus === "saved" ? <Check size={14} /> : null}
               <span className="save-label">
                 {saveStatus === "saved"
-                  ? "נשמר במכשיר"
+                  ? "נשמר"
                   : saveStatus === "saving"
                     ? "שומר…"
-                    : "לא נשמר"}
+                    : "שגיאה"}
               </span>
               <span className="save-compact">
                 {saveStatus === "saved"
@@ -1543,6 +2347,27 @@ function Workspace({
                     : "לא נשמר"}
               </span>
             </span>
+            <button
+              type="button"
+              className={`lab-toggle-button${labOpen ? " active" : ""}`}
+              data-testid="toggle-lab"
+              aria-label="מעבדה חיה"
+              title="מעבדה וטיוטת חישוב חיה"
+              onClick={() => setLabOpen((v) => !v)}
+            >
+              <FlaskConical size={16} />
+              <span>מעבדה</span>
+            </button>
+            <button
+              type="button"
+              className="theme-toggle-button"
+              data-testid="toggle-theme"
+              aria-label={theme === "dark" ? "מעבר למצב יום" : "מעבר למצב לילה"}
+              title={theme === "dark" ? "מצב יום" : "מצב לילה (חשוך)"}
+              onClick={toggleTheme}
+            >
+              {theme === "dark" ? <Sun size={17} /> : <Moon size={17} />}
+            </button>
             <button
               className="pdf-button"
               onClick={() => void previewPdf()}
@@ -1581,6 +2406,15 @@ function Workspace({
                   </button>
                   <button
                     onClick={() => {
+                      toggleTheme();
+                      setMenu(false);
+                    }}
+                  >
+                    {theme === "dark" ? <Sun size={16} /> : <Moon size={16} />}
+                    {theme === "dark" ? "מצב יום (בהיר)" : "מצב לילה (חשוך)"}
+                  </button>
+                  <button
+                    onClick={() => {
                       setHelp(true);
                       setMenu(false);
                     }}
@@ -1609,6 +2443,7 @@ function Workspace({
             </div>
           </div>
         </header>
+        {workspaceMode === "notebook" && (
         <div
           className="format-bar"
           role="toolbar"
@@ -1696,22 +2531,105 @@ function Workspace({
               );
             })}
             <span className="toolbar-rule" />
+            <div className="marker-swatches" role="group" aria-label="מדגיש בצבע">
+              {MARKER_OPTIONS.map((m) => {
+                const isActive =
+                  editor.isActive("highlight") &&
+                  editor.getAttributes("highlight").color === m.id;
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    data-testid={`marker-${m.id}`}
+                    className={`marker-btn${isActive ? " active" : ""}`}
+                    aria-label={`הדגשה בצבע ${m.label}`}
+                    title={`מרקר ${m.label}`}
+                    aria-pressed={isActive}
+                    onClick={() => toggleHighlight(m.id as Exclude<MarkerColor, "none">)}
+                  >
+                    <span
+                      className="marker-dot"
+                      style={{ backgroundColor: m.swatch }}
+                    />
+                  </button>
+                );
+              })}
+            </div>
+            <span className="toolbar-rule" />
             <button aria-label="הוספת תמונה" onClick={() => setImageMenu(true)}>
               <ImagePlus size={19} />
             </button>
+            <button
+              type="button"
+              className="studio-toolbar-btn"
+              data-testid="open-studio"
+              aria-label="עיצוב הדף ותבניות"
+              title="עיצוב הדף, תבניות ונוסחאות"
+              onClick={() => openStudio("paper")}
+            >
+              <LayoutGrid size={18} />
+            </button>
           </div>
         </div>
-        <main className="workspace">
+        )}
+        <div className="desk-layout">
+        <main className={`workspace${workspaceMode !== "notebook" ? " workspace-wide" : ""}`}>
+          {workspaceMode === "steps" ? (
+            <StepBoard
+              steps={steps}
+              layout={stepLayout}
+              onChangeSteps={persistSteps}
+              onChangeLayout={persistStepLayout}
+              onSendToLab={sendLatexToLab}
+              onExportToNotebook={exportStepsToNotebook}
+            />
+          ) : workspaceMode === "sketch" ? (
+            <SketchCanvas
+              theme={theme}
+              onInsertImage={async (blob, alt) => {
+                await insertImageAsset(blob, alt);
+                setWorkspaceMode("notebook");
+                notify("השרטוט הוטמע במחברת");
+              }}
+            />
+          ) : (
+          <>
           <div className="paper-topline">
-            <span>
-              <NotebookPen size={14} /> המסמך שלי
-            </span>
-            <span>
-              A4 <span className="tiny-square" />
-            </span>
+            <button
+              type="button"
+              className="topline-link"
+              onClick={openNotebooks}
+            >
+              <BookOpen size={14} />
+              <span>{course || "המחברות שלי"}</span>
+            </button>
+            <button
+              type="button"
+              className="topline-link"
+              data-testid="topline-paper"
+              onClick={() => openStudio("paper")}
+            >
+              <span>
+                {PAPER_OPTIONS.find((p) => p.id === paperStyle)?.label || "חלק"} · A4
+              </span>
+              <span className="tiny-square" />
+            </button>
           </div>
-          <article className="paper">
+          <article
+            className="paper"
+            data-paper={paperStyle}
+            data-density={pageDensity}
+          >
             <div className="paper-heading">
+              {course && (
+                <button
+                  type="button"
+                  className="paper-course-kicker"
+                  onClick={() => openStudio("paper")}
+                >
+                  {course}
+                </button>
+              )}
               <input
                 className="document-title"
                 aria-label="שם המסמך"
@@ -1743,8 +2661,35 @@ function Workspace({
               <HelpCircle size={14} /> מדריך כתיבה
             </button>
           </p>
+          </>
+          )}
         </main>
-        {answerSlider?.visible && editor && (
+        <MathLabPanel
+          open={labOpen}
+          expression={labExpr}
+          activeMode={workspaceMode}
+          onChangeExpression={setLabExpr}
+          onClose={() => setLabOpen(false)}
+          onInsertFormula={insertLabFormula}
+          onInsertToSteps={insertLabStep}
+          onOpenFullGraph={(expr) => {
+            if (expr) setLabExpr(expr);
+            openGraph();
+          }}
+        />
+        <SlashMenu
+          open={workspaceMode === "notebook" && (slashState.open || quickSheetOpen)}
+          items={quickSheetOpen ? allQuickCommands : slashItems}
+          selectedIndex={slashState.index}
+          x={slashState.x}
+          y={slashState.y}
+          sheetMode={quickSheetOpen}
+          onHover={(index) => setSlashState((prev) => ({ ...prev, index }))}
+          onSelect={executeSlashCommand}
+          onClose={closeSlashMenu}
+        />
+        </div>
+        {workspaceMode === "notebook" && answerSlider?.visible && editor && (
           <AnswerRangeSlider
             editor={editor}
             model={answerSlider.model}
@@ -1756,18 +2701,69 @@ function Workspace({
             onClose={hideAnswerSlider}
           />
         )}
-        {(textSelected || mathSelected) && (
+        {workspaceMode === "notebook" && (textSelected || mathSelected || !!activeNode?.attrs.display) && (
           <div
             className="selection-actions"
             onPointerDown={(e) => e.preventDefault()}
           >
-            <FinalAnswerToggle mode={answerMode} onClick={finalBox} />
-            <button onClick={clearFormat}>
-              <RemoveFormatting size={16} /> הסרת עיצוב
-            </button>
+            {activeNode?.attrs.display ? (
+              <div className="display-align-group" role="group" aria-label="יישור משוואה">
+                {(
+                  [
+                    ["right", AlignRight, "ימין"],
+                    ["center", AlignCenter, "מרכז"],
+                    ["left", AlignLeft, "שמאל"],
+                  ] as const
+                ).map(([dir, Icon, label]) => (
+                  <button
+                    key={dir}
+                    type="button"
+                    data-testid={`math-align-${dir}`}
+                    className={
+                      (activeNode.attrs.align || "center") === dir
+                        ? "active"
+                        : ""
+                    }
+                    aria-label={`יישור משוואה ${label}`}
+                    onClick={() => setDisplayAlign(dir)}
+                  >
+                    <Icon size={16} />
+                  </button>
+                ))}
+              </div>
+            ) : null}
+            {textSelected && (
+              <div className="marker-swatches compact" role="group" aria-label="צבע הדגשה">
+                {MARKER_OPTIONS.map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    className="marker-btn"
+                    aria-label={`הדגשה בצבע ${m.label}`}
+                    onClick={() =>
+                      toggleHighlight(m.id as Exclude<MarkerColor, "none">)
+                    }
+                  >
+                    <span
+                      className="marker-dot"
+                      style={{ backgroundColor: m.swatch }}
+                    />
+                  </button>
+                ))}
+              </div>
+            )}
+            {keyboard !== "math" && (
+              <FinalAnswerToggle mode={answerMode} onClick={finalBox} />
+            )}
+            {(textSelected || mathSelected) && (
+              <button onClick={clearFormat}>
+                <RemoveFormatting size={16} /> הסרת עיצוב
+              </button>
+            )}
           </div>
         )}
-        <div ref={dockRef} className="input-dock">
+        {workspaceMode === "notebook" && (
+        <div ref={dockRef} className="input-dock" data-hand={handMode}>
           {keyboard === "math" && s ? (
             <MathKeyboard
               state={s}
@@ -1791,15 +2787,65 @@ function Workspace({
               undoAvailable={history.current.canUndo}
               onRedo={redo}
               redoAvailable={history.current.canRedo}
+              handMode={handMode}
+              onCycleHandMode={cycleHandMode}
+              onDuplicateLine={duplicateLine}
             />
           ) : (
             <div className="text-dock">
+              <button
+                className="math-toggle"
+                data-testid="math-toggle"
+                onPointerDown={(e) => e.preventDefault()}
+                onClick={resumeMath}
+              >
+                <span className="math-toggle-sigma" aria-hidden="true">
+                  ∑
+                </span>
+                <span>Math</span>
+              </button>
+              <button
+                type="button"
+                className={`quick-actions-trigger${quickSheetOpen ? " active" : ""}`}
+                data-testid="quick-actions-button"
+                aria-label="פעולות מהירות"
+                title="הוספת נוסחה, שלב, שרטוט או מעבדה"
+                onPointerDown={(e) => e.preventDefault()}
+                onClick={() => setQuickSheetOpen((v) => !v)}
+              >
+                <Plus size={18} />
+                <span>מהיר</span>
+              </button>
               <button
                 className={`exercise-text-button${exercise?.enabled ? " selected" : ""}`}
                 onPointerDown={(e) => e.preventDefault()}
                 onClick={openExercise}
               >
-                <NotebookPen size={16} /> {exercise ? "עריכת תרגיל" : "תרגיל"}
+                <NotebookPen size={16} />
+                <span>{exercise ? "תרגיל פעיל" : "תרגיל"}</span>
+              </button>
+              <button
+                className="graph-text-button"
+                data-testid="graph-quick-button"
+                aria-label="הוספת גרף מפונקציה"
+                title="גרף מפונקציה"
+                onPointerDown={(e) => e.preventDefault()}
+                onClick={openGraph}
+              >
+                <ChartNoAxesCombined size={18} />
+                <span className="graph-text-label">גרף</span>
+              </button>
+              <button
+                type="button"
+                className="graph-text-button"
+                data-testid="snippets-quick-button"
+                aria-label="נוסחאות מהירות ותבניות"
+                title="נוסחאות ותבניות"
+                onPointerDown={(e) => e.preventDefault()}
+                onClick={() => openStudio("snippets")}
+              >
+                <Sparkles size={17} />
+                <span className="graph-text-label">נוסחאות</span>
               </button>
               <span className="text-mode-label">
                 Aa <small>כתיבה חופשית</small>
@@ -1818,7 +2864,7 @@ function Workspace({
                   onPointerDown={(e) => e.preventDefault()}
                   onClick={undo}
                 >
-                  <Undo2 size={20} />
+                  <Undo2 size={18} />
                 </button>
                 <button
                   className="history-action"
@@ -1829,20 +2875,13 @@ function Workspace({
                   onPointerDown={(e) => e.preventDefault()}
                   onClick={redo}
                 >
-                  <Redo2 size={20} />
+                  <Redo2 size={18} />
                 </button>
               </div>
-              <button
-                className="math-toggle"
-                data-testid="math-toggle"
-                onPointerDown={(e) => e.preventDefault()}
-                onClick={resumeMath}
-              >
-                ∑ <span>Math</span>
-              </button>
             </div>
           )}
         </div>
+        )}
         {debug && (
           <aside className="debug-panel">
             <button className="quiet" onClick={() => setDebug(false)}>
@@ -2020,6 +3059,33 @@ function Workspace({
             </section>
           </div>
         )}
+        <NotebookDrawer
+          open={notebooksOpen}
+          docs={notebooksList}
+          activeId={doc.current.id}
+          onClose={() => setNotebooksOpen(false)}
+          onSelect={(id) => void switchNotebook(id)}
+          onCreate={(c) => void createNotebook(c)}
+          onDuplicate={(d) => void duplicateNotebook(d)}
+          onDelete={(id) => void deleteNotebook(id)}
+          onRenameCourse={(id, c) => void renameNotebookCourse(id, c)}
+        />
+        <StudioSheet
+          open={studioOpen}
+          initialTab={studioTab}
+          course={course}
+          paperStyle={paperStyle}
+          pageDensity={pageDensity}
+          customSnippets={customSnippets}
+          onClose={() => setStudioOpen(false)}
+          onChangeCourse={(c) => persistMeta({ course: c })}
+          onChangePaper={(p) => persistMeta({ paperStyle: p })}
+          onChangeDensity={(d) => persistMeta({ pageDensity: d })}
+          onApplyTemplate={applyTemplate}
+          onInsertSnippet={insertSnippet}
+          onAddCustomSnippet={addCustomSnippet}
+          onDeleteCustomSnippet={deleteCustomSnippet}
+        />
         {pdf && (
           <PdfPreview
             html={pdf}

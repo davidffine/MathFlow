@@ -66,6 +66,36 @@ export const FontSize = Mark.create({
     return ["span", HTMLAttributes, 0];
   },
 });
+const validHighlights = new Set(["yellow", "blue", "green", "rose"]);
+export const Highlight = Mark.create({
+  name: "highlight",
+  addAttributes() {
+    return {
+      color: {
+        default: "yellow",
+        parseHTML: (el: HTMLElement) => {
+          const c = el.dataset.highlight || "yellow";
+          return validHighlights.has(c) ? c : "yellow";
+        },
+        renderHTML: (attrs: { color?: string }) => {
+          const c = validHighlights.has(String(attrs.color))
+            ? String(attrs.color)
+            : "yellow";
+          return {
+            "data-highlight": c,
+            class: `flow-highlight flow-highlight-${c}`,
+          };
+        },
+      },
+    };
+  },
+  parseHTML() {
+    return [{ tag: "mark[data-highlight]" }];
+  },
+  renderHTML({ HTMLAttributes }) {
+    return ["mark", mergeAttributes(HTMLAttributes), 0];
+  },
+});
 function MathView({ node }: NodeViewProps) {
   const flow = useFlow(),
     root = node.attrs.tree as Sequence,
@@ -113,14 +143,18 @@ function MathView({ node }: NodeViewProps) {
     lastBackspace.current = now;
     flow.act({ type: "backspace" }, "native-ime");
   }
+  const align = ["left", "center", "right"].includes(String(node.attrs.align))
+    ? String(node.attrs.align)
+    : "center";
   return (
     <NodeViewWrapper
       as="span"
-      className={`math-node ${node.attrs.display ? "display-math" : ""} ${active ? "active-math" : ""}`}
+      className={`math-node ${node.attrs.display ? `display-math math-align-${align}` : ""} ${active ? "active-math" : ""}`}
       contentEditable={false}
       dir="ltr"
       data-equation={id}
       data-latex={node.attrs.latex}
+      data-align={node.attrs.display ? align : undefined}
     >
       <span
         className="math-surface"
@@ -131,7 +165,11 @@ function MathView({ node }: NodeViewProps) {
           if (!e.isPrimary || e.button !== 0) return;
           e.preventDefault();
           e.stopPropagation();
-          e.currentTarget.setPointerCapture(e.pointerId);
+          try {
+            e.currentTarget.setPointerCapture(e.pointerId);
+          } catch {
+            // Ignore synthetic or already-released pointers.
+          }
           const layout = measureMathSlots(e.currentTarget, root);
           const t = resolveMathHit(layout, root.id, {
             x: e.clientX,
@@ -277,6 +315,7 @@ export const MathExpression = Node.create({
       latex: { default: "" },
       tree: { default: null },
       display: { default: false },
+      align: { default: "center" },
     };
   },
   parseHTML() {

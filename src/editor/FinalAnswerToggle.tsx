@@ -1,4 +1,4 @@
-import { Square, Check } from "lucide-react";
+import { Check, Square } from "lucide-react";
 import {
   answerModeLabel,
   nextAnswerMode,
@@ -14,6 +14,8 @@ export function FinalAnswerToggle({
 }) {
   const active = mode !== "off";
   const label = `תשובה סופית: ${answerModeLabel[mode]}. לחצו למעבר למצב ${answerModeLabel[nextAnswerMode(mode)]}`;
+  const shortState =
+    mode === "off" ? "כבוי" : mode === "line" ? "שורה" : "חלק";
   return (
     <button
       type="button"
@@ -25,18 +27,16 @@ export function FinalAnswerToggle({
       onClick={onClick}
     >
       {active ? (
-        <Check size={16} aria-hidden="true" />
+        <Check size={14} strokeWidth={2.5} aria-hidden="true" />
       ) : (
-        <Square size={16} aria-hidden="true" />
+        <Square size={14} strokeWidth={2} aria-hidden="true" />
       )}
       <span className="answer-toggle-copy">
-        <span>תשובה סופית</span>
-        <small>{mode === "element" ? "אלמנט" : answerModeLabel[mode]}</small>
-      </span>
-      <span className="answer-mode-steps" aria-hidden="true">
-        {(["off", "line", "element"] as const).map((step) => (
-          <i key={step} className={step === mode ? "current" : ""} />
-        ))}
+        <span className="answer-toggle-label">סופית</span>
+        <span className="answer-toggle-sep" aria-hidden="true">
+          ·
+        </span>
+        <small>{shortState}</small>
       </span>
     </button>
   );
