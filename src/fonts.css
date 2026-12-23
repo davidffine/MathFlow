@@ -1,0 +1,36 @@
+/* Bundled with the build: the app must look the same without a network. */
+@import "@fontsource/ibm-plex-sans-hebrew/hebrew-400.css";
+@import "@fontsource/ibm-plex-sans-hebrew/hebrew-500.css";
+@import "@fontsource/ibm-plex-sans-hebrew/hebrew-600.css";
+@import "@fontsource/ibm-plex-sans-hebrew/hebrew-700.css";
+@import "@fontsource/ibm-plex-sans-hebrew/latin-400.css";
+@import "@fontsource/ibm-plex-sans-hebrew/latin-500.css";
+@import "@fontsource/ibm-plex-sans-hebrew/latin-600.css";
+@import "@fontsource/ibm-plex-sans-hebrew/latin-700.css";
+@import "@fontsource/gveret-levin/hebrew-400.css";
+@import "@fontsource/gveret-levin/latin-400.css";
+
+/*
+ * Handjet ships nine scripts; the display only ever shows two of them. Its
+ * dotted zero is easy to misread as an 8, so digits are left out on purpose and
+ * always fall through to the UI face.
+ */
+@font-face {
+  font-family: "Handjet Variable";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url("@fontsource-variable/handjet/files/handjet-hebrew-wght-normal.woff2")
+    format("woff2-variations");
+  unicode-range:
+    U+0307-0308, U+0590-05FF, U+200C-2010, U+20AA, U+25CC, U+FB1D-FB4F;
+}
+@font-face {
+  font-family: "Handjet Variable";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url("@fontsource-variable/handjet/files/handjet-latin-wght-normal.woff2")
+    format("woff2-variations");
+  unicode-range: U+0000-002F, U+003A-00FF, U+2000-206F, U+2191, U+2193, U+2212;
+}
