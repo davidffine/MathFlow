@@ -21,13 +21,15 @@ QUALITY = {"draft": (854, 480, 15), "final": (1920, 1080, 30)}
 
 
 def scenes(path):
-    """Names of the top-level Lesson classes in file order, with the source that affects each."""
+    """(name, source that affects it, number of parts) of the top-level Lesson classes in file order. A part is the scene
+    itself or a section() inside it; each has a dot at the top of the screen and a chapter in the video."""
     src = path.read_text(encoding="utf-8")
     tree = ast.parse(src)
     classes = [n for n in tree.body if isinstance(n, ast.ClassDef)]
     names = [c.name for c in classes if not c.name.startswith("_") and any(isinstance(b, ast.FunctionDef) and b.name == "construct" for b in c.body)]
     shared = "".join(ast.get_source_segment(src, n) or "" for n in tree.body if getattr(n, "name", None) not in names)
-    return [(c.name, shared + ast.get_source_segment(src, c)) for c in classes if c.name in names]
+    parts = {c.name: 1 + sum(isinstance(n, ast.Call) and getattr(n.func, "attr", "") == "section" for n in ast.walk(c)) for c in classes}
+    return [(c.name, shared + ast.get_source_segment(src, c), parts[c.name]) for c in classes if c.name in names]
 
 
 def preload(path):
@@ -86,18 +88,20 @@ def run_all(path, picked, mode, quality, build, jobs):
     todo = scenes(path)
     if not todo:
         sys.exit("no scene classes with a construct() method in this file")
-    unknown = set(picked) - {n for n, _ in todo}
+    unknown = set(picked) - {n for n, *_ in todo}
     if unknown:
-        sys.exit(f"no such scene: {', '.join(unknown)}; the file has {', '.join(n for n, _ in todo)}")
+        sys.exit(f"no such scene: {', '.join(unknown)}; the file has {', '.join(n for n, *_ in todo)}")
     eng, res = engine_hash(), {}
 
-    ks = [k for k, (n, _) in enumerate(todo) if not picked or n in picked]
+    ks = [k for k, (n, *_) in enumerate(todo) if not picked or n in picked]
+    total = sum(p for *_, p in todo)
     waiting, running = [], []
     for k in ks:
-        name, src = todo[k]
+        name, src, _ = todo[k]
+        first = sum(p for *_, p in todo[:k])
         rep = build / "reports" / f"{name}.{mode}.json"
         rep.parent.mkdir(parents=True, exist_ok=True)
-        key = hashlib.sha256(f"{eng}{src}{quality}{k}/{len(todo)}".encode()).hexdigest()
+        key = hashlib.sha256(f"{eng}{src}{quality}{first}/{total}".encode()).hexdigest()
         mark, out = build / quality / f"{name}.key", build / quality / f"{name}.mp4"
         res[name] = (1, "did not run", None)
         if mode != "check" and out.exists() and rep.exists() and mark.exists() and mark.read_text() == key:
@@ -107,7 +111,7 @@ def run_all(path, picked, mode, quality, build, jobs):
         shots = build / "shots" / name
         if mode == "check":
             shutil.rmtree(shots, ignore_errors=True)
-        env = dict(MV_MODE=mode, MV_INDEX=str(k), MV_COUNT=str(len(todo)), MV_REPORT=str(rep), MV_SHOTS=str(shots))
+        env = dict(MV_MODE=mode, MV_INDEX=str(first), MV_COUNT=str(total), MV_REPORT=str(rep), MV_SHOTS=str(shots))
         waiting.append((name, rep, mark, key, build / "reports" / f"{name}.log", env))
     if waiting:
         preload(path)
@@ -185,9 +189,10 @@ def join(path, res, build, quality, out):
     lst, meta, t = [], [";FFMETADATA1"], 0
     for name, (_, _, rep) in res.items():
         lst.append(f"file '{(d / (name + '.mp4')).resolve()}'")
-        end = t + int(rep["duration"] * 1000)
-        meta += ["[CHAPTER]", "TIMEBASE=1/1000", f"START={t}", f"END={end}", f"title={rep['title'] or name}"]
-        t = end
+        marks = [(t + int(at * 1000), title or name) for title, at in rep["sections"]]
+        t += int(rep["duration"] * 1000)
+        for (start, title), (end, _) in zip(marks, marks[1:] + [(t, "")]):
+            meta += ["[CHAPTER]", "TIMEBASE=1/1000", f"START={start}", f"END={end}", f"title={title}"]
     (d / "list.txt").write_text("\n".join(lst))
     (d / "meta.txt").write_text("\n".join(meta), encoding="utf-8")
     cmd = ["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(d / "list.txt"), "-i", str(d / "meta.txt"),

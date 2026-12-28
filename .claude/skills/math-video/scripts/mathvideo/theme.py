@@ -16,6 +16,12 @@ CANCEL = ManimColor("#FF6B6B")  # what is being cancelled / a mistake
 NEW = ManimColor("#5FD38D")     # a freshly computed result
 FOCUS = ManimColor("#6CB8FF")   # look here / common factor / source
 ALT = ManimColor("#D19BF5")     # a second object next to FOCUS
+# Physics: the same quantity has the same colour in the graph, the drawing and the formula.
+POT = ManimColor("#FF9F6B")     # potential energy U
+KIN = ManimColor("#7FE3E0")     # kinetic energy, speed
+TOT = ALT                        # total energy E
+FORCE = MOVE                     # force
+
 CYCLE = [FOCUS, MOVE, ALT, NEW, ManimColor("#FF9F6B"), ManimColor("#7FE3E0")]
 
 EQ_SIZE = 66          # main equation

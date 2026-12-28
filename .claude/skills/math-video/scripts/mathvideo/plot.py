@@ -26,22 +26,29 @@ def _safe(f, x):
         return None
 
 
+def mapping(z, x, y, equal=False):
+    """Screen units per axis unit, and the place of the origin, for axes that fill a zone."""
+    ux, uy = (z.w - 0.7) / (x[1] - x[0]), (z.h - 0.55) / (y[1] - y[0])
+    if equal:
+        ux = uy = min(ux, uy)
+    return ux, uy, np.array([z.center[0] - 0.1 - ux * (x[0] + x[1]) / 2, z.center[1] - 0.05 - uy * (y[0] + y[1]) / 2, 0])
+
+
 class Plot(VGroup):
     """Axes in a zone. Every method draws itself with an animation and returns the object it drew."""
 
-    def __init__(self, scene, x=(-4, 4), y=(-3, 3), zone="graph", ticks=1, names=("x", "y"), equal=False):
+    def __init__(self, scene, x=(-4, 4), y=(-3, 3), zone="graph", ticks=1, names=("x", "y"), equal=False, cross=None, show=True):
+        """cross=(x, y): where the axes meet; default is the origin, or the nearest edge."""
         super().__init__()
         self.scene = scene
         z = scene.zones[zone] if isinstance(zone, str) else zone
         self.x, self.y = x, y
-        w, h = z.w - 0.7, z.h - 0.55
-        self.ux, self.uy = w / (x[1] - x[0]), h / (y[1] - y[0])
-        if equal:
-            self.ux = self.uy = min(self.ux, self.uy)
-        cx, cy = z.center[0] - 0.1, z.center[1] - 0.05
-        self.o = np.array([cx - self.ux * (x[0] + x[1]) / 2, cy - self.uy * (y[0] + y[1]) / 2, 0])
+        self.ux, self.uy, self.o = mapping(z, x, y, equal)
         ax_y = min(max(0, y[0]), y[1])
         ax_x = min(max(0, x[0]), x[1])
+        if cross:
+            ax_x, ax_y = cross
+        self.ax_x, self.ax_y = ax_x, ax_y
         kw = dict(color=T.DIM, stroke_width=3, buff=0, tip_length=0.17, max_tip_length_to_length_ratio=0.1)
         self.axes = VGroup(Arrow(self.at(x[0], ax_y), self.at(x[1], ax_y) + RIGHT * 0.22, **kw),
                            Arrow(self.at(ax_x, y[0]), self.at(ax_x, y[1]) + UP * 0.22, **kw))
@@ -58,7 +65,11 @@ class Plot(VGroup):
                     self._tick(float(t), ax_x, False)
         self.add(self.axes, self.marks)
         scene.plots = getattr(scene, "plots", []) + [self]
-        scene.play(*[Create(a) for a in self.axes[:2]], FadeIn(self.axes[2:]), FadeIn(self.marks), run_time=1.0)
+        self.base_ = [self.axes, self.marks]        # what stays when the next section begins
+        if show:
+            scene.play(*[Create(a) for a in self.axes[:2]], FadeIn(self.axes[2:]), FadeIn(self.marks), run_time=1.0)
+
+    def base(self): return self.base_
 
     def at(self, x, y): return self.o + np.array([self.ux * x, self.uy * y, 0])
 
@@ -98,11 +109,12 @@ class Plot(VGroup):
         with self.scene.middle("curve ..."):
             self.scene.play(*[Create(c) for c in g], run_time=run_time)
         self.add(g)
+        self.base_.append(g)
         if label:
             x = label_x if label_x is not None else b - 0.12 * (b - a)
             y0, y1 = _safe(fn(f), x), _safe(fn(f), x + 1e-3)
             rising = y0 is not None and y1 is not None and y1 > y0
-            self.text(label, x, y0 or 0, color=color, side=UL if rising else UR)
+            self.base_.append(self.text(label, x, y0 or 0, color=color, side=UL if rising else UR))
         return g
 
     def text(self, tex, x, y, color=T.INK, side=UR, size=38):
@@ -249,6 +261,8 @@ class Plane(VGroup):
         self.add(self.still, self.grid)
         scene.plots = getattr(scene, "plots", []) + [self]
         scene.play(FadeIn(self.still), Create(self.grid), run_time=1.2)
+
+    def base(self): return [self]
 
     def at(self, v): return self.o + self.unit * np.array([v[0], v[1], 0.0])
 

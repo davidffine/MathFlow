@@ -1,6 +1,6 @@
 # mathvideo reference
 
-Contents: [Scene](#scene) · [Words](#words) · [Equation steps](#equation-steps) · [Matrices](#matrices) · [Graphs](#graphs) · [Plane maps](#plane-maps) · [Presentation tools](#presentation-tools) · [Panels](#panels) · [Free drawing](#free-drawing) · [When the check complains](#when-the-check-complains)
+Contents: [Scene](#scene) · [Words](#words) · [Equation steps](#equation-steps) · [Matrices](#matrices) · [Graphs](#graphs) · [Energy diagrams](#energy-diagrams) · [Plane maps](#plane-maps) · [Presentation tools](#presentation-tools) · [Panels](#panels) · [Free drawing](#free-drawing) · [When the check complains](#when-the-check-complains)
 
 `to` is always the full next line in LaTeX, as a raw string `r"..."`, with parts named `@name{...}`.
 
@@ -18,11 +18,15 @@ class Isolate(Lesson):          # classes appear in the video in file order; nam
     def construct(self): ...
 ```
 
-`self.pause(sec)` waits. `self.clear()` empties the stage and keeps the caption. `self.snap("name")` adds a frame to the contact sheet. Each scene starts on an empty stage.
+`self.pause(sec)` waits. `self.clear()` empties the stage and keeps the caption. `self.snap("name")` adds a frame to the contact sheet. A scene (class) starts on an empty stage; the one before it fades out.
+
+`self.section(title, keep=(), layout=None, graph=True)` starts the next part **on the same stage**: the title and the progress dots change, the graph with its axes, curves, level line and body stays, and formulas, marks and cards leave. `keep="eq"` also keeps the formula on stage; `keep=[line, mark]` keeps objects that a tool returned (`top = P.hline(...)`). It counts as a chapter, like a class. Say something new right after it, and never call it inside a loop.
 
 ## Words
 
-- `say(text)` - caption at the bottom; replaces the previous one and removes the card. `hush()` removes the caption bar.
+Words never hold up the picture: `say` and `why` return at once, and the next animation runs while the text is still being written. The words then stay until they can have been read, and only the *next* caption, or a second step under the same caption, waits for that.
+
+- `say(text, hold=None)` - caption at the bottom; replaces the previous one and removes the card. `hold=` sets the least time it stays, in seconds. `hush()` removes the caption bar.
 - `why(text, tex=None, head="למה מותר?", pin=False)` - the rule card. Parts named in `tex` can fly into the equation when the next line has a part with that name and the current line does not. `pin=True` keeps the card across captions until `unpin()`.
 - `opening(topic, question)` - first screen (`layout="full"`).
 - `bullets([item, ...], head=None, numbered=True)` - an item is text or `(text, tex)`. Up to about 5.
@@ -30,7 +34,7 @@ class Isolate(Lesson):          # classes appear in the video in file order; nam
 
 ## Equation steps
 
-- `show(tex)` - a new starting line; clears the previous derivation.
+- `show(tex)` - a new starting line; clears the previous derivation. If it looks much like the line before it, only the difference changes; `glide=False` writes it anew, `glide=True` forces the change in place.
 - `morph(to, kind="name for the report")` - general step.
 - `move_across(names, to)`, `cancel(names, to)`, `factor_out(name, to)`, `both_sides(names, to)`, `expand_fraction(name, to)`, `substitute(name, to)`
 - `distribute(name, onto, to)` - `onto`: the parts that receive the factor.
@@ -82,6 +86,38 @@ Rows and columns count from 1. Entries are exact: use integers, `"1/2"`, or SymP
 - `P.secant_to_tangent(f, x0, h=2)`, `P.area(f, a, b)`, `P.riemann(f, a, b, steps=(4,8,16,40))`.
 - `ticks=[1, 2]` chooses ticks, `ticks=0` removes them, `equal=True` keeps the axes to the same scale (needed for circles and right angles).
 
+## Energy diagrams
+
+For a potential `U(x)`, or any motion that a potential decides: springs, molecules, gravity, a charge in a well. In `layout="split"`, with `colors = {"K": KIN, "U": POT, "E": TOT, "F": FORCE, "B": NEW}` so that the letters in the formulas match the bars.
+
+```python
+D = self.energy("x**2", x=(-1.7, 1.7), y=(0, 2), xt=[(-1, "-A"), (1, "A")], strip="cart")
+D.draw()                                   # axes are up, the curve is drawn
+self.say("אין חיכוך, ולכן האנרגיה הכוללת קבועה.")
+D.level(1)                                 # the line E; a second call makes it glide to the new height
+D.body(1, show="UK")                       # the body with its two bars; a second call slides it there
+D.run(turns=2, seconds=7)                  # real motion, integrated from m x'' = -U'(x)
+```
+
+`energy(U, x, y, xt=, yt=, names=("x","U"), domain=None, strip=None, m=1.0, again=False)`: `xt`, `yt` are ticks `[(value, latex)]`. `strip` draws the real object above the graph: `"cart"` (on a spring), `"molecule"`, `"planet"` (the unit of the axis is its radius), or your own `f(D, x, v)`. `again=True` brings back, already drawn, a diagram from an earlier scene.
+
+| call | effect |
+|---|---|
+| `D.body(x, show="UK")` | bars `U` `K`, force `F`, tangent `T`, velocity `v` (on the strip); `hide_body()` |
+| `D.run(x0, v0, dir=, turns=, until=, seconds=, friction=)` | motion by the laws; the speed on screen is the true one, scaled. `friction>0` sinks the level |
+| `D.slide(x1, x2, seconds=)` | moves the body by hand, to read values. Say that this is not its motion |
+| `D.level(E)`, `D.set_level(E)`, `D.drop_level()` | the energy line; `below=True` puts its name under it |
+| `D.turning(labels)`, `D.crossings(E)`, `D.mark(x, tex)` | turning points, their values, any point of the curve |
+| `D.fill()` | colours where motion is possible and where it is not |
+| `D.gap(x, y0, y1, label)`, `D.span(x0, x1, y, label)` | double arrows for an energy or a distance; `D.erase(...)` |
+| `D.reshape(U, domain=)` | the curve bends into another potential |
+| `D.view(x=, y=, domain=, xt=, yt=)` | zooms the same graph |
+| `D.tick(x=[...], y=[...])`, `D.drop_strip()` | later ticks; the drawing above the graph leaves |
+
+`examples/energy_spring.py` is a whole lesson that stays on one graph.
+
+A drawing that changes on every frame (a `strip` of your own) must return the same number of objects in the same order each time. Hide what is not needed with `set_opacity(0)`; do not leave it out, or old copies stay on screen in the video, and the check cannot see that.
+
 ## Plane maps
 
 `G = self.plane(unit=0.7)` in `layout="split"`. `G.vector("v", [1,0], color=NEW, label=r"e_1")`, then `G.apply([[1,1],[0,2]])`: the grid bends and vectors follow. Calls add up as composition. Choose `unit` so that the images stay on screen.
@@ -112,7 +148,7 @@ A target is a part name (`"c"`, `"c.0"`), `"eq"`, `"card"`, `"card:u"`, a matrix
 They take over the stage (`layout="full"`; the caption stays). A cell or item is Hebrew text, or a formula written `"$...$"`.
 
 - `trap(wrong_tex, right_tex, "why")` - common mistake against the right version.
-- `think("question", seconds=5)` - stop-and-try screen with a clock; covers the stage and then uncovers it.
+- `think("question", seconds=5)` - stop-and-try panel with a clock, over the dimmed stage. What was on stage is still there afterwards. Works in every layout.
 - `table(head, rows, mark=(row, col))` - right to left, row by row. `mark` counts rows from 1 below the head.
 - `branches("question or $formula$", [(condition_tex, "text", result_tex or None), ...])` - up to 3 cases, first on the right.
 - `number_line(lo, hi, points=[(x, "open"|"closed", label)], signs=["+","-","+"], shade=[(None, -1), (3, None)])`
@@ -133,6 +169,7 @@ All of Manim is available, for geometry, circuits, sets and so on. Keep three ru
 - *It would shrink to 48%* - the line is too long for a phone. Split it, use `layout="wide"`, or name a sub-expression with one letter.
 - *text needs 3 lines* - make two captions.
 - *overlaps* - something was left on stage; `clear_notes()`, `clear()`, or another `side`.
+- *starts under the caption of the part before it* - `section()` was followed by a formula without a new `say()`.
 - *no part named* - the name is missing in the **current** line. The message lists the existing names.
 - *a solution was lost / a false solution appeared* - usually dividing by something that can be zero, or squaring.
-- *failed* although the line is right - a letter was read as a function or the reverse. `f g h F G H u v` before a bracket count as functions unless the letter also stands alone in the line. Pass `sym=`.
+- *failed* although the line is right - a letter was read as a function or the reverse. `f g h F G H u v` before a bracket count as functions unless the letter also stands alone in the line. Pass `sym=`. Inside `sym=` the names `Eq`, `Integral`, `Derivative`, `sqrt`, `Abs`, `oo` are available, so an integral or a derivative can be checked too: `sym="Integral(1/x**2, (x, R, oo))"`.

@@ -224,6 +224,22 @@ def _same_inequality(A, B):
     return ("ok", "") if hits > 20 else ("unverified", "could not evaluate")
 
 
+def form(x):
+    """The sym= argument: SymPy text, expression, or a list of alternatives. Every letter is a plain symbol, also E, I, N, S."""
+    if x is None:
+        return None
+    if isinstance(x, (list, tuple)):
+        return [form(e)[0] for e in x]
+    if not isinstance(x, str):
+        return [x]
+    known = {"sin", "cos", "tan", "exp", "log", "ln", "sqrt", "pi", "Abs", "Eq", "Rational", "oo", "atan", "asin", "acos", "Integral", "Derivative"}
+    names = {}
+    for n in set(re.findall(r"[A-Za-z_][A-Za-z_0-9]*", x)) - known:
+        base, _, sub = n.partition("_")
+        names[n] = sp.Symbol(f"{base}_{{{sub}}}" if sub else base)
+    return [sp.sympify(x, locals=names)]
+
+
 def _alts(x, funcs):
     if x is None:
         return None

@@ -1,13 +1,13 @@
 ---
 name: math-video
-description: Turns study material into an animated Hebrew explainer video (MP4) in which every step of the math is seen moving - terms fly across the equals sign and flip sign, factors merge out of brackets, fractions cancel, matrix rows combine number by number, graphs and tangents move. Use it whenever the user sends material to learn (notes, slides, a PDF, a photo of a page, a theorem, a proof, an exercise, a topic name) and wants to watch it rather than read it, or says things like "תעשה לי סרטון", "סרטון הסבר", "אנימציה של ההוכחה", "תראה לי איך המשוואה הופכת", "תנפיש את הדירוג", "math video", "animate this proof", "3blue1brown style". Also use it to change or extend a video made earlier with it. Not for interactive web pages, written summaries or checking homework.
+description: Turns study material into an animated Hebrew explainer video (MP4) in which every step of the math is seen moving - terms fly across the equals sign and flip sign, factors merge out of brackets, fractions cancel, matrix rows combine number by number, graphs, tangents and bodies in an energy diagram move. Use it whenever the user sends material to learn (notes, slides, a PDF, a photo of a page, a theorem, a proof, an exercise, a topic name) and wants to watch it rather than read it, or says things like "תעשה לי סרטון", "סרטון הסבר", "אנימציה של ההוכחה", "תראה לי איך המשוואה הופכת", "תנפיש את הדירוג", "math video", "animate this proof", "3blue1brown style". Also use it to change or extend a video made earlier with it. Not for interactive web pages, written summaries or checking homework.
 ---
 
 # Math video
 
 The viewer replaces reading with watching. So the test for every second of the video is: **does the motion itself show why the next line follows?** A formula that simply appears is a page of notes with a fade-in.
 
-You write one Python file, `lesson.py`, using the `mathvideo` library in `scripts/`. The library owns layout, Hebrew, timing, colours, motion and checking. Videos are silent: the captions carry the explanation, and each is held long enough to read. You own the teaching: what comes first, how the steps are cut, and which part of a formula becomes which.
+You write one Python file, `lesson.py`, using the `mathvideo` library in `scripts/`. The library owns layout, Hebrew, timing, colours, motion and checking. Videos are silent: the captions carry the explanation. Each writes itself while its motion runs, and stays long enough to read. You own the teaching: what comes first, how the steps are cut, and which part of a formula becomes which.
 
 ## Workflow
 
@@ -16,7 +16,7 @@ You write one Python file, `lesson.py`, using the `mathvideo` library in `script
 3. **Cut it into videos and scenes.** One video answers one question in 2-5 minutes. A chapter becomes several videos; say which, and start with the first. Choose the scene order from "Scene templates". For a proof, write out the full chain of lines before any code.
 4. **Write `lesson.py`** in a working folder outside the user's project (unless they ask for it there). Start from `assets/lesson_template.py`, which shows every kind of scene. Read `references/api.md` before writing: it has the exact call for each step, tool, matrix operation and graph.
 5. **Check**: `bash <skill>/scripts/mathvideo.sh check lesson.py`. Takes seconds and makes no video. It verifies the math of every step, the fit of every line, and writes contact sheets.
-6. **Look at every contact sheet** with the Read tool. The check cannot see everything. Look for: a part that flies to the wrong place, a part that fades out in mid-step because it was not named, a term crossing the equals sign when it was not moved there, text on top of a drawing, a screen that asks the eye to be in two places.
+6. **Look at every contact sheet** with the Read tool. The check cannot see everything. Look for: a part that flies to the wrong place, a part that fades out in mid-step because it was not named, a term crossing the equals sign when it was not moved there, text on top of a drawing, a caption that talks about another step, a graph that is wiped and drawn again, a screen that asks the eye to be in two places.
 7. **Render**: `bash <skill>/scripts/mathvideo.sh render lesson.py -o <name>.mp4` (1080p; run it in the background). Unchanged scenes are reused, so a fix costs only its own scene. `-q draft` gives a fast small version.
 8. **Deliver** the MP4 with the file-sending tool. In 2-4 lines, in the user's language: what the video covers, what was left out, any error found in the source, and any step that was verified by hand and not by the machine.
 
@@ -60,27 +60,41 @@ One call does **one** operation. "Multiply out and collect" is two calls. If you
 ## Rhythm of a step: say, why, move
 
 ```python
-self.say("נעביר את האיבר החופשי לאגף ימין. הסימן שלו מתהפך.")   # what happens - held until read
-self.why("מחסרים אותו מספר משני האגפים", r"p+c=0 \Rightarrow p=-c")   # which rule allows it
-self.move_across("c", r"ax^2+bx = @c{-c}")                              # only now it moves
+self.say("נעביר את האיבר החופשי לאגף ימין. הסימן שלו מתהפך.")   # starts writing itself, and returns at once
+self.why("מחסרים אותו מספר משני האגפים", r"p+c=0 \Rightarrow p=-c")   # the rule comes in beside it
+self.move_across("c", r"ax^2+bx = @c{-c}")                              # moves while the words are being written
 ```
 
-- The caption comes before the motion, because nobody can read and watch at once. Never describe a motion that already ended.
+- **Words and motion start together.** The caption writes itself at its own speed and the motion it describes runs at the same time. A viewer who waits for a sentence to finish before anything moves feels a delay. The library does this; do not put `pause` between a caption and its motion.
+- The words then stay long enough to be read. The next caption waits for that, and so does a second step under the same caption.
+- Because they run together, **a caption must describe the motion that is running now**, not the previous one and not the one after it. When the operation changes, write a new short caption. Two different operations under one caption leave the second one unexplained.
 - Give `why` whenever a rule, theorem or condition is used. Skip it for repeats of a rule already shown. When it is not a permission but a reminder or a comparison, change the heading: `head="תזכורת"`.
 - Captions are short Hebrew sentences, at most two lines. Math inside them is only a short token in dollars, `$x$` or `$x_0$`; anything longer belongs on stage or on the card. The check rejects raw math in Hebrew text.
 - No Hebrew inside formulas, no niqqud.
 
 ## Scene templates
 
-Pick by material. Each scene is a class; each class is a chapter in the video.
+Pick by material. Each scene is a class. A class, or a `section` inside it, is a chapter in the video.
 
 - **הוכחה או פיתוח נוסחה**: `opening` with the question → `bullets`: what blocks the naive way and the idea that gets around it → the statement with `symbols` → the derivation, cut into scenes of 4-7 steps with one goal each → where each condition was used, and what breaks without it (`trap` or a counterexample) → `bullets` recap.
 - **הגדרה או מושג**: a picture or a concrete case that needs the concept (`plot`, `plane`, `table`) → the formula → `symbols`, unpacking each sign → a case that satisfies it, and one that fails and why.
 - **שיטת פתרון או אלגוריתם**: how a question of this type is recognised → the plan → one full example, step by step → `think` before the decisive step of a second example → the common `trap`.
 - **תרגיל בודד**: what is asked → the plan → the solution → a check by substitution, or against a graph.
+- **פיזיקה: כוח, אנרגיה, תנועה**: the real object and its graph on one screen (`energy` with `strip`) → what is constant and why → the body moves and the bars change with it → the formula, read off the graph → limits of the model. The motion is integrated from the potential, so it is not a drawing of a guess. Units on every number.
 - **פיצול למקרים (פרמטר, אי רציפות)**: `branches` for the map → one scene per case → back to the full answer. Say why the split exists.
 
 Alternate: after two or three derivation scenes, a picture. When a graph and a formula describe the same thing, put them together in `layout="split"` and move them one after the other.
+
+## Do not rebuild what is already on screen
+
+A new class wipes the stage. If the next part shows the same graph, the same matrix or the same formula with a small change, wiping it and drawing it again makes the viewer look for what is different. Only the difference should move.
+
+- Same graph, next question: `self.section("title")` and not a new class. The graph stays, its marks and formulas leave. `keep="eq"` keeps the formula too.
+- A derivation that belongs to a graph on screen: do it beside the graph, in `split`, when its lines fit there. Leave for `wide` only when the check says that they shrink too much.
+- A curve, an energy level or an axis range that changes: `reshape`, `level`, `view`. A nearly equal formula: `show` changes only the part that differs.
+- A new class is right when the screen is really different: opening, lists, panels, another object.
+
+Before rendering, go over the class boundaries once: if the last frame of one scene and the first frame of the next show the same drawing, merge them.
 
 ## Where things go
 
@@ -94,7 +108,7 @@ The place of each thing is fixed so that the viewer never searches for it. Set `
 | `matrix` | matrix on the left, arithmetic under it, log of row operations on the right |
 | `full` | opening, lists, panels, products, determinants |
 
-Colours have meanings: yellow = moving now, red = cancelled or wrong, green = new result, blue = look here / common factor. Do not use them for decoration. To follow one variable through a whole scene give its part a fixed colour: `colors = {"h": ALT}`.
+Colours have meanings: yellow = moving now, red = cancelled or wrong, green = new result, blue = look here / common factor. Do not use them for decoration. To follow one variable through a whole scene give its part a fixed colour: `colors = {"h": ALT}`. In mechanics: `KIN` turquoise, `POT` orange, `TOT` purple, `FORCE` yellow, the same in the formula and in the drawing.
 
 Marks such as `box`, `circle`, `marker`, `callout`, `arrow`, `spotlight`, `zoom`, `label`, `approve` are ready to use on any named part (`references/api.md`, "Presentation tools"). One mark at a time: a screen with three marks points nowhere.
 

@@ -39,6 +39,11 @@ class ShowTools:
             return VGroup(*[self.pick(t) for t in target])
         if target == "eq":
             return self.eq
+        if target.startswith("card"):
+            self._sweep()
+            if self._fades:                       # the card may still be on its way in
+                self.wait(max(f.left for f in self._fades))
+                self._sweep(force=True)
         if target == "card":
             return self.card
         if target.startswith("card:"):
@@ -165,16 +170,24 @@ class ShowTools:
         return self._note(g, "arrow", Create(g[0]), *[FadeIn(t) for t in g[1:]], run_time=0.8, hold=hold)
 
     # ---- attention ---------------------------------------------------------------------------------
+    def _caption_over(self, on):
+        """Keeps the caption readable above a dark cover."""
+        if self.caption is not None:
+            self._cap_box.set_z_index(9 if on else 0)
+            self.caption.set_z_index(10 if on else 0)
+
     def spotlight(self, target, buff=0.3, hold=1.6):
         """מחשיך את כל המסך חוץ מהחלק. Lifts by itself."""
         m = self.pick(target)
         hole = RoundedRectangle(width=m.width + 2 * buff, height=m.height + 2 * buff, corner_radius=0.2).move_to(m)
         shade = Cutout(Rectangle(width=14.6, height=8.3), hole, fill_color="#000000", fill_opacity=0.72, stroke_width=0).set_z_index(8)
         rim = hole.copy().set_stroke(T.MOVE, 3).set_z_index(9)
+        self._caption_over(True)
         self.play(FadeIn(shade), Create(rim), run_time=0.5)
         self.pause(hold)
         self.done("spotlight")
         self.play(FadeOut(shade), FadeOut(rim), run_time=0.4)
+        self._caption_over(False)
 
     def zoom(self, target, scale=2.6, text=None, hold=1.8):
         """מגדיל חלק קטן למרכז המסך ומחזיר אותו. For exponents, indices and small limits."""
@@ -183,6 +196,7 @@ class ShowTools:
         big = m.copy().set_z_index(9)
         k = min(scale, 9 / max(m.width, 0.1), 3 / max(m.height, 0.1))
         note = self._he(text, size=34, width=10).set_z_index(9).move_to([0, -1.6, 0]) if text else None
+        self._caption_over(True)
         self.play(FadeIn(shade), big.animate.scale(k).move_to([0, 0.5, 0]).set_color(T.MOVE), run_time=0.9)
         if note:
             self.play(FadeIn(note), run_time=0.4)
@@ -190,6 +204,7 @@ class ShowTools:
         self.done("zoom")
         self.play(FadeOut(shade), *([FadeOut(note)] if note else []), Transform(big, m.copy()), run_time=0.8)
         self.remove(big)
+        self._caption_over(False)
 
     def pulse(self, target, color=T.MOVE, times=2):
         """הבהוב קצר שמושך את העין."""
@@ -243,22 +258,24 @@ class ShowTools:
         self.done("trap", f"{wrong}  |  {right}")
 
     def think(self, text, seconds=5, head="עצרו ונסו לבד"):
-        """שאלה לצופה, עם שעון שמתרוקן לפני שהתשובה מופיעה. Keeps the equation on stage hidden behind it."""
-        shade = Rectangle(width=14.6, height=8.3, stroke_width=0, fill_color="#0A0F1B", fill_opacity=0.985).set_z_index(8)
-        top = He(head, size=42, weight="BOLD", color=T.MOVE, width=12)
-        body = self._he(text, size=38, width=11.5, max_lines=3)
-        ring = Arc(radius=0.62, start_angle=PI / 2, angle=TAU, color=T.EDGE, stroke_width=11)
-        run = Arc(radius=0.62, start_angle=PI / 2, angle=TAU, color=T.MOVE, stroke_width=11)
-        g = VGroup(top, body, ring).arrange(DOWN, buff=0.5).move_to([0, 0.1, 0])
-        run.move_to(ring)
+        """שאלה לצופה, עם שעון שמתרוקן לפני שהתשובה מופיעה. The stage stays visible, dimmed, behind the question."""
+        self._read()
+        shade = Rectangle(width=14.6, height=8.3, stroke_width=0, fill_color="#05080F", fill_opacity=0.72).set_z_index(11)
+        top = He(head, size=42, weight="BOLD", color=T.MOVE, width=10)
+        body = self._he(text, size=38, width=9.6, max_lines=3)
+        ring = Arc(radius=0.55, start_angle=PI / 2, angle=TAU, color=T.EDGE, stroke_width=11)
+        g = VGroup(top, body, ring).arrange(DOWN, buff=0.42).move_to([0, 0.1, 0])
+        run = Arc(radius=0.55, start_angle=PI / 2, angle=TAU, color=T.MOVE, stroke_width=11).move_to(ring)
+        panel = RoundedRectangle(width=max(g.width, 6) + 1.2, height=g.height + 0.9, corner_radius=0.22, color=T.MOVE, stroke_width=3,
+                                 fill_color=T.PANEL, fill_opacity=1).move_to(g).set_z_index(12)
         for m in (g, run):
-            m.set_z_index(9)
-        self.play(FadeIn(shade), FadeIn(g), FadeIn(run), run_time=0.6)
+            m.set_z_index(13)
+        self.play(FadeIn(shade), FadeIn(panel), FadeIn(g), FadeIn(run), run_time=0.6)
         self.wait(reading_time(text) * 0.6)
         self.done("think")
-        empty = Arc(radius=0.62, start_angle=PI / 2, angle=0.001, color=T.MOVE, stroke_width=11).move_arc_center_to(ring.get_center())
+        empty = Arc(radius=0.55, start_angle=PI / 2, angle=0.001, color=T.MOVE, stroke_width=11).move_arc_center_to(ring.get_center())
         self.play(Transform(run, empty, rate_func=linear), run_time=seconds)
-        self.play(*[FadeOut(m) for m in (shade, g, run)], run_time=0.5)
+        self.play(*[FadeOut(m) for m in (shade, panel, g, run)], run_time=0.5)
 
     def table(self, head, rows, size=34, mark=None):
         """טבלה מימין לשמאל, שורה אחרי שורה. A cell is Hebrew, or '$formula$'. mark=(row,col) is lit at the end."""

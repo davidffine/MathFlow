@@ -2,9 +2,10 @@
 import contextlib
 import json
 import os
+from difflib import SequenceMatcher
 from pathlib import Path
 import numpy as np
-from manim import (Scene, FadeTransform, VGroup, RoundedRectangle, Rectangle, Line, Dot, Brace, CurvedArrow, SurroundingRectangle,
+from manim import (Scene, Mobject, VMobject, smooth, FadeTransform, VGroup, RoundedRectangle, Rectangle, Line, Dot, Brace, CurvedArrow, SurroundingRectangle,
                    FadeIn, FadeOut, Create, LaggedStart, Transform, UP, DOWN, LEFT, RIGHT, ORIGIN, config)
 from . import theme as T
 from .theme import LAYOUTS, CAPTION, HEADER, LayoutError, MathError
@@ -15,6 +16,30 @@ from . import verify
 
 
 def _tags(x): return [x] if isinstance(x, str) else list(x)
+
+
+class _Fade:
+    """Text that comes in, leaves or changes colour by itself, at its own speed, while other animations run."""
+
+    def __init__(self, mob, rows, seconds, lag=0.0, out=False):
+        """rows: (part, start look, end look). lag: how much of one part passes before the next one starts."""
+        self.mob, self.t, self.total, self.out = mob, 0.0, seconds, out
+        one = seconds / (1 + lag * (len(rows) - 1))
+        self.rows = [(list(zip(p.get_family(), a.get_family(), b.get_family())), i * lag * one, one) for i, (p, a, b) in enumerate(rows)]
+        self.step(0)
+        mob.add_updater(lambda m, dt: self.step(dt))
+
+    @property
+    def left(self): return self.total - self.t
+
+    def step(self, dt):
+        if dt and self.left <= 0:
+            return
+        self.t = min(self.total, self.t + dt)
+        for fam, t0, d in self.rows:
+            k = smooth(min(1.0, max(0.0, (self.t - t0) / d)))
+            for m, a, b in fam:
+                m.interpolate(a, b, k)
 
 
 class Lesson(Scene):
@@ -28,42 +53,108 @@ class Lesson(Scene):
     def setup(self):
         self.camera.background_color = T.BG
         self.zones = LAYOUTS[self.layout]
-        self.eq = self.card = self.caption = self.card_eq = None
+        self.eq = self.card = self.caption = self.card_eq = self._card_look = None
         self.trail, self.notes, self.steps, self.warnings = [], VGroup(), [], []
-        self.clock, self.shots = 0.0, []
+        self.clock, self.shots, self._fades = 0.0, [], []
+        self._read_until, self._new_words, self._stale = 0.0, False, False
         self._sketch = os.environ.get("MV_MODE") == "check"
         self._shot_dir = Path(os.environ.get("MV_SHOTS", "."))
-        self._header()
+        self._part, self._parts = int(os.environ.get("MV_INDEX", 0)), int(os.environ.get("MV_COUNT", 0))
+        self.sections = [(self.title, 0.0)]
+        self._name = None
+        self._dots = VGroup()
+        if self._parts > 1:                # the dots continue from the previous scene, and the next one lights up
+            seen = max(self._part - 1, 0)
+            self._dots.add(*[Dot(radius=0.06, color=T.FOCUS if i <= seen else T.EDGE) for i in range(self._parts)])
+            self._dots.arrange(LEFT, buff=0.14).move_to([HEADER.x0 + self._dots.width / 2, HEADER.center[1], 0])
+            self.add(self._dots)
+        self._header(self.title)
 
-    def _header(self):
-        k, n = int(os.environ.get("MV_INDEX", 0)), int(os.environ.get("MV_COUNT", 0))
-        parts = VGroup()
-        if self.title:
-            t = He(self.title, size=T.TITLE_SIZE, color=T.DIM, weight="MEDIUM", width=10, max_lines=1)
+    def _header(self, title):
+        """Changes the title and lights the dot of this part. Runs in the background, over whatever comes next."""
+        if self._name is not None:
+            self._leave(self._name)
+            self._name = None
+        if title:
+            t = He(title, size=T.TITLE_SIZE, color=T.DIM, weight="MEDIUM", width=10, max_lines=1)
             t.move_to([HEADER.x1 - 0.22 - t.width / 2, HEADER.center[1], 0])
             bar = Rectangle(width=0.07, height=0.38, stroke_width=0, fill_color=T.FOCUS, fill_opacity=1)
             bar.move_to([HEADER.x1 - 0.035, HEADER.center[1], 0])
-            parts.add(t, bar)
-        if n > 1:
-            dots = VGroup(*[Dot(radius=0.06, color=T.FOCUS if i <= k else T.EDGE) for i in range(n)])
-            dots.arrange(LEFT, buff=0.14).move_to([HEADER.x0 + dots.width / 2, HEADER.center[1], 0])
-            parts.add(dots)
-        self.header = parts
-        if len(parts):
-            self.add(parts)
+            self._name = VGroup(t, bar)
+            self._enter(self._name, seconds=0.4)
+        if 0 < self._part < len(self._dots):
+            d = self._dots[self._part]
+            self._fades.append(_Fade(d, [(d, d.copy(), d.copy().set_color(T.FOCUS))], 0.4))
 
     def tear_down(self):
+        """The last caption is read to its end; then the stage empties softly, so that no scene starts with a cut."""
+        self._read()
+        self._sweep(force=True)
+        if self._part + 1 < self._parts:
+            anims = self._leaving([self._dots])
+            if anims:
+                self.play(*anims, run_time=0.4)
         out = os.environ.get("MV_REPORT")
         if out:
-            Path(out).write_text(json.dumps(dict(scene=type(self).__name__, title=self.title, duration=self.clock,
+            Path(out).write_text(json.dumps(dict(scene=type(self).__name__, title=self.title, duration=self.clock, sections=self.sections,
                                                  steps=self.steps, warnings=self.warnings, shots=self.shots),
                                             ensure_ascii=False, indent=1))
         super().tear_down()
+
+    # ---- text that moves by itself -----------------------------------------------------------
+    def _enter(self, mob, parts=None, shift=ORIGIN, seconds=0.4, lag=0.0):
+        rows = [(p, p.copy().shift(-np.array(shift)).set_opacity(0), p.copy()) for p in (parts or [mob])]
+        self._fades.append(_Fade(mob, rows, seconds, lag))
+        self.add(mob)
+
+    def _leave(self, mob, shift=ORIGIN, seconds=0.25):
+        for f in [f for f in self._fades if f.mob is mob]:
+            f.step(f.total)
+            mob.clear_updaters()
+            self._fades.remove(f)
+        self._fades.append(_Fade(mob, [(mob, mob.copy(), mob.copy().shift(shift).set_opacity(0))], seconds, out=True))
+
+    def _sweep(self, force=False):
+        """Lets go of text that has finished moving."""
+        for f in list(self._fades):
+            if force or f.left < 1 / config.frame_rate:
+                f.step(max(f.left, 1e-9))
+                f.mob.clear_updaters()
+                self._fades.remove(f)
+                if f.out:
+                    self.remove(f.mob)
+
+    def _read(self):
+        """Waits until the words on screen have been up long enough to be read."""
+        left, self._read_until = self._read_until - self.clock, 0.0
+        if left > 0.05:
+            self.wait(left)
+
+    def _gate(self):
+        """The first step under a new caption starts with it. A further step waits until the caption was read."""
+        if self._stale:
+            self.warn(f'the part "{self.sections[-1][0]}" starts under the caption of the part before it: say() something first')
+            self._stale = False
+        if not self._new_words:
+            self._read()
+        self._new_words = False
+
+    def _leaving(self, stay):
+        """FadeOuts for everything on screen that is not part of `stay`."""
+        keep = {id(f) for m in stay if m is not None for f in m.get_family()} | {id(f) for q in self._fades for f in q.mob.get_family()}
+        out = []
+        for m in self.mobjects:
+            pts = m.family_members_with_points()
+            rest = [f for f in pts if id(f) not in keep]
+            if rest:
+                out += [FadeOut(m)] if len(rest) == len(pts) else [FadeOut(f) for f in rest]
+        return out
 
     def warn(self, msg): self.warnings.append(f"[{self.clock:5.1f}s] {msg}")
 
     # In check mode nothing is encoded: each animation is sampled at its middle and jumped to its end.
     def play(self, *anims, **kw):
+        self._sweep()
         if not self._sketch:
             super().play(*anims, **kw)
             self.clock = self.renderer.time
@@ -78,7 +169,7 @@ class Lesson(Scene):
             for a in self.animations:
                 a.update_mobjects(total * frac)
                 a.interpolate(min(1.0, frac * total / max(a.run_time, 1e-6)))
-            self.update_mobjects(total * 0.5)
+            self.update_mobjects(total * (0.5 if shot else 1.0))
             if frac < 1:
                 self._snap(shot)
         for a in self.animations:
@@ -91,6 +182,15 @@ class Lesson(Scene):
         return super().remove(*{id(f): f for m in mobjects for f in m.get_family()}.values())
 
     def wait(self, duration=1.0, **kw):
+        self._sweep()
+        moving = max((f.left for f in self._fades), default=0.0)
+        if 0 < moving < duration - 0.1:            # after the text has landed, nothing moves and one frame is enough
+            self._still(moving, **kw)
+            self._sweep()
+            duration -= moving
+        self._still(duration, **kw)
+
+    def _still(self, duration, **kw):
         if self._sketch:
             self.update_mobjects(duration)
             self.clock += duration
@@ -149,6 +249,16 @@ class Lesson(Scene):
             mob.move_to(z.center)
         return mob
 
+    @staticmethod
+    def _extent(mob):
+        """x0, x1, y0, y1 of what can be seen of an object; parts that are fully transparent do not count."""
+        pts = [f.points for f in mob.get_family() if len(f.points) and
+               (not isinstance(f, VMobject) or f.get_fill_opacity() > 0 or (f.get_stroke_opacity() > 0 and f.get_stroke_width() > 0))]
+        if not pts:
+            return 0.0, 0.0, 0.0, 0.0
+        q = np.concatenate(pts)
+        return q[:, 0].min(), q[:, 0].max(), q[:, 1].min(), q[:, 1].max()
+
     def _blocks(self):
         """(name, object) for everything that is on screen now and must not be covered."""
         blocks = [("caption", self._cap_box if self.caption is not None else None), ("card", self.card), ("equation", self.eq), ("notes", self.notes)]
@@ -161,14 +271,14 @@ class Lesson(Scene):
         """Warns about overlaps and things off screen."""
         live = self._blocks()
         for i, (n, m) in enumerate(live):
-            x0, x1, y0, y1 = m.get_left()[0], m.get_right()[0], m.get_bottom()[1], m.get_top()[1]
+            x0, x1, y0, y1 = self._extent(m)
             if x0 < -7.05 or x1 > 7.05 or y0 < -3.98 or y1 > 3.98:
                 self.warn(f"{n} leaves the screen: x {x0:.1f}..{x1:.1f}, y {y0:.1f}..{y1:.1f}")
             for n2, m2 in live[i + 1:]:
                 if n == n2 == "trail" or ("notes" in (n, n2) and not {n, n2} & {"caption", "trail"}):
                     continue
-                dx = min(x1, m2.get_right()[0]) - max(x0, m2.get_left()[0])
-                dy = min(y1, m2.get_top()[1]) - max(y0, m2.get_bottom()[1])
+                a0, a1, b0, b1 = self._extent(m2)
+                dx, dy = min(x1, a1) - max(x0, a0), min(y1, b1) - max(y0, b0)
                 if dx > 0.05 and dy > 0.05:
                     self.warn(f"{n} overlaps {n2} by {dx:.2f}x{dy:.2f}")
 
@@ -184,38 +294,44 @@ class Lesson(Scene):
         return He(text, **kw)
 
     def say(self, text, hold=None):
-        """The bottom line: what happens next, in Hebrew. Held long enough to read before anything moves."""
+        """The bottom line: what happens now, in Hebrew. It writes itself while the next animation already runs.
+        It stays at least `hold` seconds (by default, long enough to read) before another caption replaces it."""
         cap = self._he(text, size=T.CAPTION_SIZE, width=CAPTION.w - 0.9, max_lines=2)
+        if cap.height > 0.8:                       # two lines: make them about equally long, no single word left over
+            for k in (0.55, 0.62, 0.7, 0.8, 0.9):
+                with contextlib.suppress(LayoutError):
+                    cap = He(text, size=T.CAPTION_SIZE, width=(CAPTION.w - 0.9) * k, max_lines=2)
+                    break
         cap.text = text
-        box = RoundedRectangle(width=CAPTION.w, height=CAPTION.h, corner_radius=0.16, stroke_width=0,
-                               fill_color=T.PANEL, fill_opacity=1).move_to(CAPTION.center)
-        cap.move_to(CAPTION.center)
-        out = []
+        self._read()
         if self.caption is None:
-            self._cap_box = box
-            self.add(box)
-            self.play(FadeIn(box), run_time=0.25)
+            self._cap_box = RoundedRectangle(width=CAPTION.w, height=CAPTION.h, corner_radius=0.16, stroke_width=0,
+                                             fill_color=T.PANEL, fill_opacity=1).move_to(CAPTION.center)
+            self._enter(self._cap_box, seconds=0.25)
         else:
-            out.append(FadeOut(self.caption, shift=UP * 0.15))
+            self._leave(self.caption, shift=UP * 0.15)
         if self.card is not None and not getattr(self, "_card_pinned", False):
-            out.append(FadeOut(self.card))
-            self.card = self.card_eq = None
-        if out:
-            self.play(*out, run_time=0.25)
+            self._leave(self.card)
+            self.card = self.card_eq = self._card_look = None
+        cap.move_to(CAPTION.center)
         self.caption = cap
-        self.play(LaggedStart(*[FadeIn(w, shift=RIGHT * 0.12) for w in cap.words()], lag_ratio=0.12),
-                  run_time=min(1.0, 0.3 + 0.06 * len(cap.words())))
-        self.wait(hold if hold is not None else reading_time(text) * 0.8 * self.pace)
+        n = len(cap.words())
+        self._enter(cap, cap.words(), RIGHT * 0.12, min(1.0, 0.3 + 0.06 * n), lag=0.12)
+        self._read_until = self.clock + (hold if hold is not None else (reading_time(text) * 1.1 + 0.3) * self.pace)
+        self._new_words, self._stale = True, False
         return cap
 
     def hush(self):
         """Removes the caption bar, to give a drawing the whole screen."""
         if self.caption is not None:
+            self._read()
+            self._sweep(force=True)
             self.play(FadeOut(self.caption), FadeOut(self._cap_box), run_time=0.3)
             self.caption = None
 
     def why(self, text, tex=None, pin=False, head="למה מותר?"):
-        """The side card: which rule allows the step. tex may name parts that later fly into the equation."""
+        """The side card: which rule allows the step. It appears together with the step.
+        tex may name parts that fly from the card into the equation."""
         z = self.zones.get("side")
         if z is None:
             raise LayoutError(f"layout '{self.layout}' has no place for a card")
@@ -251,10 +367,13 @@ class Lesson(Scene):
         words.align_to(panel, RIGHT).shift(LEFT * 0.25)
         card = VGroup(panel, words, *([eq] if eq else []))
         if self.card is not None:
-            self.play(FadeOut(self.card), run_time=0.2)
+            self._read()
+            self._leave(self.card)
         self.card, self.card_eq, self._card_pinned = card, eq, pin
-        self.play(FadeIn(card, shift=LEFT * 0.25), run_time=0.5)
-        self.wait(reading_time(text) * 0.7 * self.pace + (0.8 if tex else 0))
+        self._card_look = eq.copy() if eq else None        # as it will look when it has landed
+        self._enter(card, shift=LEFT * 0.25, seconds=0.5)
+        self._read_until = max(self._read_until, self.clock) + reading_time(text) * 0.7 * self.pace + (0.8 if tex else 0)
+        self._new_words = True
         return card
 
     def unpin(self):
@@ -265,19 +384,30 @@ class Lesson(Scene):
         e = Eq(tex, size=size, sym=sym, colors=self.colors)
         return self.fit(e, "main", f"'{e.latex.strip()}'")
 
-    def show(self, tex, sym=None, keep_trail=False):
-        """Puts a new formula on stage. It is a starting point, so it is not compared to anything."""
-        e = self.make(tex, sym)
-        gone = [m for m in ([self.eq] if self.eq is not None else []) + ([] if keep_trail else self.trail)]
-        gone += [self.notes] if len(self.notes) else []
-        if gone:
-            self.play(*[FadeOut(m) for m in gone], run_time=0.4)
+    def show(self, tex, sym=None, keep_trail=False, glide=None):
+        """Puts a new formula on stage. It is a starting point, so it is not compared to anything.
+        If it looks much like the one before it, only the difference changes (glide=False: always write it anew)."""
+        self._gate()
+        e, old = self.make(tex, sym), self.eq
+        gone = ([] if keep_trail else self.trail) + ([self.notes] if len(self.notes) else [])
         if not keep_trail:
             self.trail = []
         self.notes = VGroup()
+        alike = old is not None and SequenceMatcher(None, old.classes, e.classes, autojunk=False).ratio() >= 0.6
+        if alike if glide is None else (glide and old is not None):
+            anim, movers = plan(old, e).animate(1.4)
+            self.remove(old)
+            with self.middle("show ..."):
+                self.play(anim, *[FadeOut(m) for m in gone])
+            self.remove(movers, *movers)
+            self.add(e)
+        else:
+            gone += [old] if old is not None else []
+            if gone:
+                self.play(*[FadeOut(m) for m in gone], run_time=0.4)
+            self.play(LaggedStart(*[FadeIn(g, shift=UP * 0.12) for g in e], lag_ratio=0.06),
+                      run_time=min(2.0, 0.6 + 0.05 * len(e)))
         self.eq = e
-        self.play(LaggedStart(*[FadeIn(g, shift=UP * 0.12) for g in e], lag_ratio=0.06),
-                  run_time=min(2.0, 0.6 + 0.05 * len(e)))
         self.pause(0.8)
         self.done("show", e.latex.strip())
         return e
@@ -308,7 +438,7 @@ class Lesson(Scene):
             if not why_not:
                 raise MathError(f"check=False needs because='...' saying how you know this step holds: {B.latex}")
             return "by hand", why_not
-        a, b = A.sym if A.sym is not None else A.latex, B.sym if B.sym is not None else B.latex
+        a, b = verify.form(A.sym) or A.latex, verify.form(B.sym) or B.latex
         st, note = verify.compare(a, b, var=self.var, one_way=(check == "implies"))
         if st == "failed":
             raise MathError(f"{type(self).__name__}, step {len(self.steps) + 1}: this step is wrong.\n   {A.latex.strip()}\n"
@@ -323,6 +453,7 @@ class Lesson(Scene):
         """The general step: the current line becomes `to`; parts with equal names travel."""
         if self.eq is None:
             raise ValueError("call show() before the first step")
+        self._gate()
         A, B = self.eq, self.make(to, sym)
         status, note = self._check(A, B, check, because)
         clear = [FadeOut(self.notes)] if len(self.notes) else []
@@ -336,7 +467,7 @@ class Lesson(Scene):
         for n in how.pop("colored", ()):
             if B.has(n):
                 B[n].set_color(color)
-        P = plan(A, B, extra=self.card_eq, **how)
+        P = plan(A, B, extra=self._card_look, **how)
         self.remove(A)
         anim, movers = P.animate(run_time)
         with self.middle(f"{kind} ..."):
@@ -480,14 +611,50 @@ class Lesson(Scene):
             self.play(FadeOut(self.notes), *[g.animate.set_color(c) for g, c in tinted], run_time=0.3)
             self.notes = VGroup()
 
+    def _frame(self):
+        """What belongs to the screen and not to the stage: title, dots, caption."""
+        return [self._name, self._dots, self.caption, getattr(self, "_cap_box", None)]
+
     def clear(self, *keep):
         """Empties the stage. The header and the caption bar stay."""
-        stay = {id(f) for m in (self.header, self.caption, getattr(self, "_cap_box", None), *keep) if m is not None for f in m.get_family()}
-        gone = [m for m in self.mobjects if id(m) not in stay]
+        gone = self._leaving([*self._frame(), *keep])
         if gone:
-            self.play(*[FadeOut(m) for m in gone], run_time=0.5)
-        self.eq = self.card = self.card_eq = self.mat = self.log = None
+            self.play(*gone, run_time=0.5)
+        self.eq = self.card = self.card_eq = self._card_look = self.mat = self.log = None
         self.trail, self.notes, self.plots, self.extras = [], VGroup(), [], []
+
+    def section(self, title, keep=(), layout=None, graph=True):
+        """The next part of the video on the same stage: the title changes, the graph (axes, curves, body, level) stays,
+        and only marks, formulas and cards leave. keep: "eq" for the current formula, or objects that should stay too.
+        Use it whenever the next part shows something that is already on screen. Do not call it inside a loop."""
+        self._read()
+        self._sweep(force=True)
+        keep = list(keep) if isinstance(keep, (list, tuple)) else [keep]
+        old, self.zones = self.zones, LAYOUTS[layout] if layout else self.zones
+        self.layout = layout or self.layout
+        stay = [*self._frame(), *[k for k in keep if isinstance(k, Mobject)]]
+        plots = getattr(self, "plots", [])
+        if not graph or repr(old.get("graph")) != repr(self.zones.get("graph")):
+            plots = []
+        for p in plots:
+            stay += p.base()
+        eq = self.eq if "eq" in keep else None
+        anims = self._leaving([*stay, eq])
+        if eq is not None:
+            to = self.fit(eq.copy(), "main", "the formula")
+            if np.linalg.norm(to.get_center() - eq.get_center()) > 0.01 or abs(to.width - eq.width) > 0.01:
+                anims.append(eq.animate.scale(to.width / eq.width).move_to(to))
+        self._part += 1
+        self._stale = self.caption is not None
+        self.sections.append((title, round(self.clock, 2)))
+        self._header(title)
+        if anims:
+            self.play(*anims, run_time=0.5)
+        ids = {id(k) for k in stay if k is not None}
+        for p in plots:
+            p.remove(*[m for m in p.submobjects if id(m) not in ids])
+        self.plots, self.extras, self.trail, self.notes, self.eq = plots, [], [], VGroup(), eq
+        self.card = self.card_eq = self._card_look = self.mat = self.log = None
 
     # ---- ready-made screens ------------------------------------------------------------------------
     def opening(self, topic, question):
