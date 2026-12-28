@@ -1,0 +1,221 @@
+"""Check and render lesson files.
+
+  mathvideo.sh check  lesson.py [Scene ...]             errors, report and contact sheets; no video, takes seconds
+  mathvideo.sh render lesson.py [-q draft|final] [-o out.mp4] [Scene ...]
+"""
+import argparse
+import ast
+import hashlib
+import json
+import multiprocessing as mp
+import os
+import shutil
+import subprocess
+import sys
+import time
+import traceback
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+QUALITY = {"draft": (854, 480, 15), "final": (1920, 1080, 30)}
+
+
+def scenes(path):
+    """Names of the top-level Lesson classes in file order, with the source that affects each."""
+    src = path.read_text(encoding="utf-8")
+    tree = ast.parse(src)
+    classes = [n for n in tree.body if isinstance(n, ast.ClassDef)]
+    names = [c.name for c in classes if not c.name.startswith("_") and any(isinstance(b, ast.FunctionDef) and b.name == "construct" for b in c.body)]
+    shared = "".join(ast.get_source_segment(src, n) or "" for n in tree.body if getattr(n, "name", None) not in names)
+    return [(c.name, shared + ast.get_source_segment(src, c)) for c in classes if c.name in names]
+
+
+def preload(path):
+    """Imports everything slow once; each scene then starts from a fork of this process."""
+    import logging
+    import warnings
+    warnings.filterwarnings("ignore")
+    sys.path[:0] = [str(HERE), str(path.parent)]
+    import mathvideo                                       # noqa: F401
+    from sympy.parsing.latex import parse_latex
+    parse_latex("x")
+    from manim import logger
+    logger.setLevel(logging.ERROR)
+
+
+def worker(path, name, mode, quality, build, env, log):
+    os.environ.update(env)
+    fd = os.open(log, os.O_WRONLY | os.O_CREAT | os.O_TRUNC)
+    os.dup2(fd, 1)
+    os.dup2(fd, 2)
+    from manim import config
+    w, h, fps = (960, 540, 15) if mode == "check" else QUALITY[quality]
+    config.update(dict(pixel_width=w, pixel_height=h, frame_rate=fps, disable_caching=True, progress_bar="none",
+                       media_dir=str(build / "media" / name), dry_run=mode == "check", output_file=name))
+    config.frame_height, config.frame_width = 8.0, 8.0 * 16 / 9
+    try:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("lesson", path)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        scene = getattr(mod, name)()
+        scene.render()
+        if mode != "check":
+            out = build / quality / f"{name}.mp4"
+            out.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(scene.renderer.file_writer.movie_file_path, out)
+    except Exception as e:
+        tb = traceback.extract_tb(e.__traceback__)
+        at = [f for f in tb if Path(f.filename).resolve() == path]
+        where = f"{path.name}:{at[-1].lineno}  {at[-1].line}" if at else ""
+        print(f"{type(e).__name__} at {where}\n{e}", file=sys.stderr)
+        if type(e).__name__ not in ("LayoutError", "MathError"):
+            print("".join(traceback.format_list(tb[-3:])), file=sys.stderr)
+        sys.stderr.flush()
+        os._exit(1)
+
+
+def engine_hash():
+    h = hashlib.sha256()
+    for f in sorted((HERE / "mathvideo").glob("*.py")) + [Path(__file__)]:
+        h.update(f.read_bytes())
+    return h.hexdigest()
+
+
+def run_all(path, picked, mode, quality, build, jobs):
+    todo = scenes(path)
+    if not todo:
+        sys.exit("no scene classes with a construct() method in this file")
+    unknown = set(picked) - {n for n, _ in todo}
+    if unknown:
+        sys.exit(f"no such scene: {', '.join(unknown)}; the file has {', '.join(n for n, _ in todo)}")
+    eng, res = engine_hash(), {}
+
+    ks = [k for k, (n, _) in enumerate(todo) if not picked or n in picked]
+    waiting, running = [], []
+    for k in ks:
+        name, src = todo[k]
+        rep = build / "reports" / f"{name}.{mode}.json"
+        rep.parent.mkdir(parents=True, exist_ok=True)
+        key = hashlib.sha256(f"{eng}{src}{quality}{k}/{len(todo)}".encode()).hexdigest()
+        mark, out = build / quality / f"{name}.key", build / quality / f"{name}.mp4"
+        res[name] = (1, "did not run", None)
+        if mode != "check" and out.exists() and rep.exists() and mark.exists() and mark.read_text() == key:
+            res[name] = (0, "", json.loads(rep.read_text()))
+            continue
+        rep.unlink(missing_ok=True)
+        shots = build / "shots" / name
+        if mode == "check":
+            shutil.rmtree(shots, ignore_errors=True)
+        env = dict(MV_MODE=mode, MV_INDEX=str(k), MV_COUNT=str(len(todo)), MV_REPORT=str(rep), MV_SHOTS=str(shots))
+        waiting.append((name, rep, mark, key, build / "reports" / f"{name}.log", env))
+    if waiting:
+        preload(path)
+    ctx = mp.get_context("fork")
+    while waiting or running:
+        while waiting and len(running) < jobs:
+            job = waiting.pop(0)
+            p = ctx.Process(target=worker, args=(path, job[0], mode, quality, build, job[5], str(job[4])))
+            p.start()
+            running.append((p, job))
+        for p, job in [r for r in running if not r[0].is_alive()]:
+            p.join()
+            running.remove((p, job))
+            name, rep, mark, key, log, _ = job
+            err = log.read_text(errors="replace").strip() if log.exists() else ""
+            res[name] = (p.exitcode, err, json.loads(rep.read_text()) if rep.exists() else None)
+            if p.exitcode == 0 and mode != "check":
+                mark.write_text(key)
+        time.sleep(0.02)
+    return res
+
+
+def sheets(res, build):
+    from PIL import Image, ImageDraw, ImageFont
+    shots = [(n, s) for n, (_, _, rep) in res.items() if rep for s in rep["shots"]]
+    out = build / "sheets"
+    shutil.rmtree(out, ignore_errors=True)
+    out.mkdir(parents=True)
+    W, H, B, cols, rows = 640, 360, 26, 3, 4
+    font = ImageFont.load_default(17)
+    files = []
+    for p in range(0, len(shots), cols * rows):
+        page = shots[p:p + cols * rows]
+        im = Image.new("RGB", (cols * W, ((len(page) + cols - 1) // cols) * (H + B)), "white")
+        d = ImageDraw.Draw(im)
+        for i, (n, s) in enumerate(page):
+            x, y = (i % cols) * W, (i // cols) * (H + B)
+            d.text((x + 6, y + 3), f"{n} {s['t']}s {s['label']}", fill="black", font=font)
+            im.paste(Image.open(s["file"]).resize((W, H)), (x, y + B))
+        f = out / f"sheet_{p // (cols * rows) + 1:02d}.png"
+        im.save(f)
+        files.append(f)
+    return files
+
+
+def report(res):
+    bad, total, open_, warned = 0, 0.0, [], 0
+    for name, (code, err, rep) in res.items():
+        if code:
+            bad += 1
+            print(f"\n[ERROR] {name}\n{err}")
+            continue
+        total += rep["duration"]
+        steps = [s for s in rep["steps"] if s["status"] != "n/a"]
+        ok = sum(s["status"] == "ok" for s in steps)
+        print(f"[ok] {name}: {rep['duration']:.0f}s, {len(rep['steps'])} steps, math verified {ok}/{len(steps)}")
+        for s in rep["steps"]:
+            if s["status"] in ("unverified", "by hand"):
+                open_.append((name, s))
+            elif s["note"].startswith("needs") or "; needs" in s["note"]:
+                print(f"     condition at step {s['n']} ({s['shown']}): {s['note']}")
+        for w in rep["warnings"]:
+            warned += 1
+            print(f"     warning {w}")
+    if open_:
+        print("\nNot verified by machine - re-derive each one yourself before rendering:")
+        for n, s in open_:
+            print(f"  {n} step {s['n']} [{s['status']}] {s['shown']}   ({s['note']})")
+    print(f"\ntotal {int(total // 60)}:{int(total % 60):02d}   errors {bad}   warnings {warned}   unverified {len(open_)}")
+    return bad
+
+
+def join(path, res, build, quality, out):
+    d = build / quality
+    lst, meta, t = [], [";FFMETADATA1"], 0
+    for name, (_, _, rep) in res.items():
+        lst.append(f"file '{(d / (name + '.mp4')).resolve()}'")
+        end = t + int(rep["duration"] * 1000)
+        meta += ["[CHAPTER]", "TIMEBASE=1/1000", f"START={t}", f"END={end}", f"title={rep['title'] or name}"]
+        t = end
+    (d / "list.txt").write_text("\n".join(lst))
+    (d / "meta.txt").write_text("\n".join(meta), encoding="utf-8")
+    cmd = ["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(d / "list.txt"), "-i", str(d / "meta.txt"),
+           "-map_metadata", "1", "-c", "copy", "-movflags", "+faststart", str(out)]
+    subprocess.run(cmd, check=True)
+    print(f"video: {out}  ({out.stat().st_size / 1e6:.1f} MB)")
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("cmd", choices=["check", "render"])
+    ap.add_argument("lesson", type=Path)
+    ap.add_argument("scene", nargs="*")
+    ap.add_argument("-q", "--quality", choices=QUALITY, default="final")
+    ap.add_argument("-o", "--out", type=Path)
+    ap.add_argument("-j", "--jobs", type=int, default=max(1, min(os.cpu_count() or 2, 8)))
+    a = ap.parse_args()
+    path = a.lesson.resolve()
+    build = path.parent / "build" / path.stem
+    res = run_all(path, a.scene, a.cmd, a.quality, build, a.jobs)
+    bad = report(res)
+    if a.cmd == "check":
+        for f in sheets(res, build):
+            print("sheet:", f)
+    elif not bad:
+        join(path, res, build, a.quality, (a.out or path.with_name(f"{path.stem}_{a.quality}.mp4")).resolve())
+    sys.exit(1 if bad else 0)
+
+
+if __name__ == "__main__":
+    main()
