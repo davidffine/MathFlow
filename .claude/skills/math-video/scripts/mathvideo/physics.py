@@ -512,7 +512,7 @@ class Energy(Plot):
             if not self.domain[0] <= x <= self.domain[1]:
                 out[-1] = (t, min(max(x, self.domain[0]), self.domain[1]), v)
                 break
-            if (turns and n >= turns) or crossed:
+            if (turns and n >= turns) or crossed or not self.y[0] <= self.f(x) <= self.y[1]:
                 break
         return np.array(out[::4] + [out[-1]])
 
