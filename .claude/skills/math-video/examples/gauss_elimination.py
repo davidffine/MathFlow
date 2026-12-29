@@ -9,7 +9,7 @@ class Opening(Lesson):
         self.opening("דירוג מטריצה", "איך פותרים שלוש משוואות בלי ללכת לאיבוד?")
 
 
-class ToMatrix(Lesson):
+class Solve(Lesson):
     title = "מהמשוואות למטריצה"
     colors = {"p": NEW, "q": NEW, "r": NEW}
 
@@ -19,23 +19,14 @@ class ToMatrix(Lesson):
         self.morph(r"\left[\begin{array}{ccc|c}@a{1}&@b{2}&@c{-1}&@p{4}\\ @d{2}&@e{1}&@f{1}&@q{5}\\ @g{3}&@h{-1}&@i{2}&@r{3}\end{array}\right]",
                    kind="to matrix", check=False, because="רק שינוי כתיב: אותם מקדמים באותו סדר")
 
-
-class Rows(Lesson):
-    title = "פעולות שורה"
-    layout = "matrix"
-
-    def construct(self):
+        self.section("פעולות שורה", layout="matrix")          # המטריצה שעל המסך היא זו שמדרגים
         self.matrix([[1, 2, -1, 4], [2, 1, 1, 5], [3, -1, 2, 3]], bar=1)
         self.say("אפס מוחק נעלם. להוסיף כפולה של שורה לא משנה פתרונות.")
         self.eliminate()
         self.say("בכל שורה נשאר נעלם אחד.")
         self.box("C4", color=NEW)
 
-
-class Solution(Lesson):
-    title = "בודקים"
-
-    def construct(self):
+        self.section("בודקים", layout="derive")
         self.goal("שהמשוואה הראשונה תתקיים")
         self.show(r"@x{x}+2@y{y}-@z{z} = @n{4}")
         self.why(tex=r"x=@u{1}\quad y=@v{2}\quad z=@w{1}")

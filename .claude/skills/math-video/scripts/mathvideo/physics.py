@@ -5,7 +5,7 @@ from manim import (Mobject, VGroup, VMobject, Line, DashedLine, Arrow, DoubleArr
                    ValueTracker, FadeIn, FadeOut, Create, Transform, GrowFromCenter, linear, smooth,
                    UP, DOWN, LEFT, RIGHT, UR, UL, DR, DL, ORIGIN)
 from . import theme as T
-from .plot import Plot, fn, mapping
+from .plot import Plot, fn, mapping, sign_of
 from .tex import Eq
 
 
@@ -53,6 +53,7 @@ class Energy(Plot):
         self.qx, self.qe, self.qv = ValueTracker(0), ValueTracker(0), ValueTracker(0)
         self._place_axes()
         if again:
+            self.known(self.f)
             self.curve_ = self._curve(self.f, *self.domain, color)
             self.base_.append(self.curve_)
             scene.play(FadeIn(self.axes), FadeIn(self.tks), FadeIn(self.curve_), run_time=0.7)
@@ -134,7 +135,7 @@ class Energy(Plot):
             self.f = lambda x: (1 - k) * f0(x) + k * f1(x)
             self.domain = tuple(a + (b - a) * k for a, b in zip(d0, d1))
         self._morph_curve(step, run_time, "curve changes")
-        self.f, self.domain = f1, d1
+        self.f, self.domain, self.drawn = f1, d1, [sign_of(f1)]
         self._scale_force()
 
     def view(self, x=None, y=None, domain=None, xt=None, yt=None, run_time=2.2):

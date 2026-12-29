@@ -17,6 +17,11 @@ def fn(f):
     return lambda x: float(np.real(g(x)))
 
 
+def sign_of(f):
+    """A few values of a function, to see whether two graphs show the same curve."""
+    return ",".join("-" if v is None else f"{v:.3g}" for v in (_safe(fn(f), x) for x in (-2.3, -1.1, -0.4, 0.4, 1.1, 2.3, 5.0)))
+
+
 def _safe(f, x):
     try:
         with np.errstate(all="ignore"):
@@ -90,6 +95,11 @@ class Plot(_OnScene):
         s = str(int(t)) if t == int(t) else sp.latex(sp.nsimplify(t, rational=True))
         self.marks.add(Eq(s, size=26, color=T.DIM).next_to(p, DOWN if horizontal else LEFT, buff=0.1))
 
+    def known(self, f):
+        """Remembers a curve, so that the same graph is not cleared and drawn again."""
+        self.scene._enters("curve", sign_of(f))
+        self.drawn = [*getattr(self, "drawn", []), sign_of(f)]
+
     def _curve(self, f, a, b, color, width=5, n=700):
         f = fn(f)
         lo, hi = self.y
@@ -113,6 +123,7 @@ class Plot(_OnScene):
     def curve(self, f, domain=None, color=T.FOCUS, label=None, label_x=None, run_time=1.8):
         """Breaks by itself at jumps and asymptotes and stops at the edge of the axes."""
         a, b = domain or self.x
+        self.known(f)
         g = self._curve(f, max(a, self.x[0]), min(b, self.x[1]), color)
         with self.scene.middle("curve ..."):
             self.scene.play(*[Create(c) for c in g], run_time=run_time)

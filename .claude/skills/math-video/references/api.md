@@ -17,18 +17,19 @@ class Isolate(Lesson):          # classes appear in the video in file order; nam
     colors = {"h": ALT}         # fixed colour for a named part, and for {h|words} in a sentence
     pace = 1.0                  # 1.2 = slower
     big = 1.0                   # 1.25 = larger equations, when every line of the scene is short
+    fresh = False               # True: this scene repeats, on purpose, what the one before it ended with
     def construct(self): ...
 ```
 
-`self.pause(sec)` waits. `self.clear()` empties the stage. `self.snap("name")` adds a frame to the contact sheet. A scene (class) starts on an empty stage; the one before it fades out.
+`self.pause(sec)` waits. `self.snap("name")` adds a frame to the contact sheet. A scene (class) starts on an empty stage; the one before it fades out. So a class is a change of content; whatever goes on from something on screen stays in the same class, with `goal` and `section`. `self.clear()` empties the stage and is almost never needed.
 
-`self.section(title, keep=(), layout=None, graph=True)` starts the next part **on the same stage**: the title changes, the graph with its axes, curves, level line and body stays, and formulas, marks, words and the goal leave. `keep="eq"` also keeps the formula on stage; `keep=[line, mark]` keeps objects that a tool returned (`top = P.hline(...)`). It counts as a segment of the bar on top, like a class. Never call it inside a loop.
+`self.section(title, keep=(), layout=None, graph=True, line=True)` starts the next part **on the same stage**: the title changes; the finished lines, marks and words leave; the current line rises to the top of the page and goes on from there; the graph with its axes, curves, level line and body stays, and so do a matrix (in the same layout) and a goal that was not reached yet. With another `layout` the graph leaves and the line moves to its new place. `line=False` lets the formula leave too; `keep=[line, mark]` keeps objects that a tool returned (`top = P.hline(...)`). It counts as a segment of the bar on top, like a class. Never call it inside a loop.
 
 Format: `mathvideo.sh check|render lesson.py [Scene ...] [-f wide] [-q draft] [-j N] [-o name.mp4]`. The default is 9:16. The same file works in both formats, but check it in the one you deliver: the library measures each of them separately. `WIDE` is true in a wide run.
 
 ## Goal and words
 
-- `goal(text)` - the purpose of the next steps, up to about six words. It is read in the middle of the stage, rises to its line under the title and stays. A new `goal` replaces it. `result()` turns its ring into a green tick; `reached()` does that without framing a line.
+- `goal(text)` - the purpose of the next steps, up to about six words. It is read in the middle of the stage, rises to its line under the title and stays. A new `goal` replaces it: in the middle of a derivation the finished lines leave, the current line rises to the top, and the work goes on from it (`history=True` leaves the finished lines where they are). `result()` turns its ring into a green tick; `reached()` does that without framing a line.
 - `say(text, at=None, hold=None)` - one short sentence. It does not appear at once: the next step, graph motion or mark brings it along, and it is written while that runs, next to it. In a derivation it stands under the new line, in `split` under the graph when the graph moves, above a matrix. `at=` puts it beside a part name, an object or a point (`at=D.at(1, 0.5)`), with a thin line. `hold=` sets the least time it stays. `hush()` removes it.
 - Colour markup: `{name|words}` takes the colour that the part `name` has in `colors`; `{yellow|...}`, `{red|...}`, `{green|...}`, `{blue|...}`, `{purple|...}`, `{orange|...}` also work.
 - `why(text=None, tex=None, pin=False, head=None)` - a small card for a rule, under the words. Parts named in `tex` can fly into the equation when the next line has a part with that name and the current line does not. `pin=True` keeps the card at the bottom until `unpin()`.
@@ -38,7 +39,8 @@ Format: `mathvideo.sh check|render lesson.py [Scene ...] [-f wide] [-q draft] [-
 
 ## Equation steps
 
-- `show(tex)` - a new page with a starting line; clears the previous derivation. If it looks much like the line before it, only the difference changes; `glide=False` writes it anew, `glide=True` forces the change in place. `below=True` writes it under what is there.
+- `show(tex)` - a new page with a starting line; clears the previous derivation. If it looks much like the line before it, or one stands inside the other, only the difference changes; `glide=False` writes it anew, `glide=True` forces the change in place. `below=True` writes it under what is there.
+- `retag(tex)` - the line that is on screen now, written with other part names for the steps to come. Nothing moves. `show` of the same formula does the same.
 - `morph(to, kind="name for the report", op=, cond=)` - general step.
 - `move_across(names, to)`, `cancel(names, to)`, `factor_out(name, to)`, `both_sides(names, to)`, `expand_fraction(name, to)`, `substitute(name, to)`
 - `distribute(name, onto, to)` - `onto`: the parts that receive the factor.
@@ -48,7 +50,7 @@ Format: `mathvideo.sh check|render lesson.py [Scene ...] [-f wide] [-q draft] [-
 
 All accept:
 
-- `op=` - the mark at the end of the line. LaTeX without dollars (`op=r"\cdot 2"`, `op=":m"`, `op=r"\sqrt{\phantom{x}}"`; the slash before it is added) or two or three Hebrew words. Named steps write it by themselves; `morph` and `split` do not. `op=""` leaves it out.
+- `op=` - the mark at the end of the line. LaTeX without dollars (`op=r"\cdot 2"`, `op=":m"`, `op=r"\sqrt{\phantom{x}}"`; the slash before it is added, except when it is not an operation, as in `op="r=R"` or `op=r"h\to 0"`) or two or three Hebrew words. Named steps write it by themselves; `morph` and `split` do not. `op=""` leaves it out.
 - `cond=` - the condition under the mark: `cond=r"m\ne 0"`, or Hebrew. Dividing by a letter or cancelling one writes it automatically, once per scene. `cond=False` silences it; do that only when the condition was already given in the material and shown.
 - `check="auto" | "implies" | False`, `because="reason"` (required with `False`), `sym=` SymPy form of the new line (a list = alternatives, as for ±).
 - `keep=False` - the line changes in place and leaves no copy above it. For small tidying.
@@ -79,7 +81,7 @@ A substitution is compared like any other step, so when `u` is replaced by its v
 
 Rows and columns count from 1. Entries are exact: use integers, `"1/2"`, or SymPy. All results are computed, never typed.
 
-- `matrix(M, bar=1)` - shows it; `bar=1` draws the augmented line before the last column. Use `layout="matrix"`.
+- `matrix(M, bar=1)` - shows it; `bar=1` draws the augmented line before the last column. Use `layout="matrix"`. If the current line holds the same numbers, they fly from it into the matrix, so a system of equations or a matrix in a formula turns into the one you work on.
 - `row_add(target, source, k)` - R_t → R_t + k·R_s. `row_scale(row, k)`. `row_swap(a, b)`.
 - `eliminate(reduced=True, narrate=True)` - runs the whole elimination. For each stage it sets a goal, and before each operation it rings the entry that should become 0 in red and the pivot in blue. Say once why row operations are allowed; the rest is seen.
 - `aim(row, col, pivot=(r, c))` - those two rings, before an operation of your own.
@@ -112,7 +114,7 @@ D.body(1, show="UK")                       # the body with its two bars; a secon
 D.run(turns=2, seconds=7)                  # real motion, integrated from m x'' = -U'(x)
 ```
 
-`energy(U, x, y, xt=, yt=, names=("x","U"), domain=None, strip=None, m=1.0, again=False)`: `xt`, `yt` are ticks `[(value, latex)]`. `strip` draws the real object above the graph: `"cart"` (on a spring), `"molecule"`, `"planet"` (the unit of the axis is its radius), or your own `f(D, x, v)`. `again=True` brings back, already drawn, a diagram from an earlier scene.
+`energy(U, x, y, xt=, yt=, names=("x","U"), domain=None, strip=None, m=1.0, again=False)`: `xt`, `yt` are ticks `[(value, latex)]`. `strip` draws the real object above the graph: `"cart"` (on a spring), `"molecule"`, `"planet"` (the unit of the axis is its radius), or your own `f(D, x, v)`. `again=True` brings back, already drawn, a diagram that was last seen some scenes ago. If it is on screen now, use `section` and it never leaves.
 
 | call | effect |
 |---|---|
@@ -181,10 +183,11 @@ All of Manim is available, for geometry, circuits, sets and so on. Keep three ru
 
 - *It would shrink to 48%* - the line is too long for a phone. Split it in two steps, or name a sub-expression with one letter.
 - *text needs 3 lines*, *14 words in one sentence* - cut what the mark or the motion already says; keep the reason.
-- *the line, its words and its card do not fit* - drop the card or the sentence, or start a new page with `show`.
+- *the line, its words and its card do not fit* - drop the card or the sentence, or set the next `goal`, which empties the page and keeps the line.
 - *which operation moves ...?* - the mark could not be read from the part. Give `op=`.
 - *it is not on screen* - a factor was cancelled or divided by and the viewer was not told. Give `cond=`.
-- *overlaps* - something was left on stage; `clear_notes()`, `clear()`, or another `side`.
+- *overlaps* - something was left on stage; `clear_notes()`, or another `side`.
+- *was on screen a moment ago, was cleared, and is now built again*, *opens with the same line that ... ended with* - the viewer sees a needless refresh. Make it one class, and use `goal`, `section` or a step instead of `clear`, `show` or a new class.
 - *no part named* - the name is missing in the **current** line. The message lists the existing names.
 - *a solution was lost / a false solution appeared* - usually dividing by something that can be zero, or squaring.
 - *failed* although the line is right - a letter was read as a function or the reverse. `f g h F G H u v` before a bracket count as functions unless the letter also stands alone in the line. Pass `sym=`. Inside `sym=` the names `Eq`, `Integral`, `Derivative`, `sqrt`, `Abs`, `oo` are available, so an integral or a derivative can be checked too: `sym="Integral(1/x**2, (x, R, oo))"`.

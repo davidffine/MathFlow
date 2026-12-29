@@ -36,12 +36,7 @@ class Frames(Lesson):
         self.cross_out("c")
         self.approve()
 
-
-class Pointers(Lesson):
-    title = "חצים והערות"
-
-    def construct(self):
-        self.show(r"@a{3x^2} @b{-5x} @c{+2} = @z{0}")
+        self.section("חצים והערות")                         # אותה משוואה נשארת
         self.say("בועת הערה מוצאת לבד מקום פנוי.")
         self.callout("b", "האיבר ממעלה ראשונה")
         self.clear_notes()

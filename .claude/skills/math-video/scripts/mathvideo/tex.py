@@ -114,6 +114,33 @@ def glyph_class(g):
     return len(_REGISTRY) - 1
 
 
+def bare(tex):
+    """A formula without spacing and grouping, to see whether two are the same."""
+    return re.sub(r"\\left|\\right|\\[,;:!]|[\s{}]", "", tex)
+
+
+def entries(tex):
+    """The entries of the matrix in a formula, row by row, or None."""
+    m = re.search(r"\\begin\{(?:array\}\{[^{}]*\}|[pbv]?matrix\})(.*?)\\end", tex, re.S)
+    return "|".join(bare(c) for c in re.split(r"&|\\\\", m.group(1)) if c.strip()) if m else None
+
+
+SEEN = []          # every formula built in this scene, for the list of symbols in the report
+_PLAIN = set("""frac tfrac dfrac cdot times left right big Big bigl bigr quad qquad text phantom displaystyle begin end aligned array
+    pmatrix bmatrix vmatrix matrix cases underbrace overbrace mathrm operatorname limits ldots dots cdots colon ne neq hspace hline""".split())
+
+
+def symbols_of(formulas):
+    """The letters and operators in these formulas, in order of appearance."""
+    out = {}
+    for t in formulas:
+        t = re.sub(r"\\(text|phantom|mathrm|operatorname|hspace)\s*\{[^{}]*\}|\\begin\{\w+\}(\{[^{}]*\})?|\\end\{\w+\}|\\[,;:!|\\ ]", " ", t)
+        for m in re.finditer(r"\\([A-Za-z]+)(?:_\{[^{}]*\}|_\w)?|[A-Za-z]'*(?:_\{[^{}]*\}|_\w)?", t):
+            if m.group(1) not in _PLAIN:
+                out.setdefault(m.group(0) if not m.group(1) or m.group(1) not in ("lim", "sum", "int", "prod") else "\\" + m.group(1))
+    return list(out)
+
+
 class Eq(VGroup):
     """A formula. eq["name"] is a VGroup with every occurrence of that part."""
 
@@ -126,6 +153,7 @@ class Eq(VGroup):
         self.add(*glyphs)
         self.src, self.sym = tex, sym
         self.latex = strip_tags(tex)
+        SEEN.append(self.latex)
         self.classes = [glyph_class(g) for g in glyphs]
         self.tags = {}
         for name, uids in ids.items():

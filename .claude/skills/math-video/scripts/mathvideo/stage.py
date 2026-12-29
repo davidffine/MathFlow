@@ -14,10 +14,26 @@ from manim import (Scene, Mobject, VMobject, smooth, FadeTransform, VGroup, Roun
                    FadeIn, FadeOut, Create, LaggedStart, Transform, interpolate_color, UP, DOWN, LEFT, RIGHT, ORIGIN, config)
 from . import theme as T
 from .theme import LAYOUTS, LayoutError, MathError
-from .tex import Eq, tag_text, under_bar
+from .tex import SEEN, Eq, bare, entries, strip_tags, symbols_of, tag_text, under_bar
 from .hebrew import HEB, He, lint, plain, reading_time
 from .morph import plan
 from . import verify
+
+
+def _related(a, b):
+    """True when most of one formula is seen in the other: nearly the same line, or one that stands whole inside the other."""
+    m = SequenceMatcher(None, a, b, autojunk=False)
+    small = min(len(a), len(b))
+    return m.ratio() >= 0.6 or small >= 4 and m.find_longest_match(0, len(a), 0, len(b)).size >= 0.7 * small
+
+
+def _early(t): return smooth(min(1.0, t / 0.5))          # leaves first ...
+
+
+def _late(t): return smooth(min(1.0, max(0.0, (t - 0.25) / 0.55)))    # ... then the line moves through the empty place ...
+
+
+def _last(t): return smooth(max(0.0, (t - 0.76) / 0.24))    # ... then the new words come
 
 
 def _tags(x): return [x] if isinstance(x, str) else list(x)
@@ -63,6 +79,7 @@ class Lesson(Scene):
     colors = {}           # {"part name": colour} kept for the whole scene, also for {name|words} in sentences
     var = None            # unknown to solve for when checking equations ("x")
     positive = ()         # letters known to be > 0, for the check only. The viewer is told with cond=r"m>0"
+    fresh = False         # True: this scene shows again, on purpose, what the scene before it ended with
 
     # ---- setup / bookkeeping -----------------------------------------------------------------
     def setup(self):
@@ -74,6 +91,8 @@ class Lesson(Scene):
         self._read_until, self._new, self._new_card, self._card_pinned = 0.0, None, None, False
         self._aim, self._known, self.said = None, set(), []
         self._above = set(self.positive)
+        self._left, self._first, self.plots = {}, {}, []
+        SEEN.clear()
         self._sketch = os.environ.get("MV_MODE") == "check"
         self._shot_dir = Path(os.environ.get("MV_SHOTS", "."))
         self._part, self._parts = int(os.environ.get("MV_INDEX", 0)), int(os.environ.get("MV_COUNT", 0))
@@ -111,6 +130,7 @@ class Lesson(Scene):
         self._flush()
         self._read()
         self._sweep(force=True)
+        last = self._on_stage()
         if self._part + 1 < self._parts:
             anims = self._leaving([self._bar])
             if anims:
@@ -118,9 +138,31 @@ class Lesson(Scene):
         out = os.environ.get("MV_REPORT")
         if out:
             Path(out).write_text(json.dumps(dict(scene=type(self).__name__, title=self.title, duration=self.clock, sections=self.sections,
-                                                 steps=self.steps, warnings=self.warnings, shots=self.shots, said=self.said),
+                                                 steps=self.steps, warnings=self.warnings, shots=self.shots, said=self.said,
+                                                 first=self._first, last=last, fresh=self.fresh, symbols=symbols_of(SEEN)),
                                             ensure_ascii=False, indent=1))
         super().tear_down()
+
+    # ---- nothing is cleared and built again --------------------------------------------------
+    def _on_stage(self):
+        """What the viewer sees now, in a form that can be compared: the line, the matrix, the curves and the goal."""
+        out = {}
+        if self.eq is not None:
+            out["line"] = bare(self.eq.latex)
+            out["matrix"] = entries(self.eq.latex)
+        if getattr(self, "mat", None) is not None:
+            out["matrix"] = "|".join(bare(sp.latex(v)) for v in self.mat.M)
+        out["curve"] = [c for p in self.plots for c in getattr(p, "drawn", [])]
+        out["goal"] = self._aim[1].text if self._aim is not None and not getattr(self._aim, "met", False) else None
+        return {k: v for k, v in out.items() if v}
+
+    def _enters(self, kind, sign):
+        """Called when a line, a matrix or a curve is drawn from nothing. The same thing may not leave the stage and come right back."""
+        self._first.setdefault(kind, sign)
+        was, self._left[kind] = self._left.get(kind), None
+        if sign and was and (sign in was if kind == "curve" else sign == was):
+            raise LayoutError(f"this {kind} was on screen a moment ago, was cleared, and is now built again. Keep it on the stage: "
+                              "goal() empties the finished lines and lifts the current one, section() changes the title and keeps the line and the graph")
 
     # ---- text that moves by itself -----------------------------------------------------------
     def _enter(self, mob, parts=None, shift=ORIGIN, seconds=0.4, lag=0.0):
@@ -477,7 +519,7 @@ class Lesson(Scene):
             y = c.height + z.y0 if c.pin else mat.get_bottom()[1] - 0.5 if over else y
             c.move_to([z.center[0], y - c.height / 2, 0])
             if c.get_bottom()[1] < z.y0 - 0.05:
-                raise LayoutError("no room for the card under the words; shorten it, or start a new page with show()")
+                raise LayoutError("no room for the card under the words; shorten it, or set the next goal(), which empties the page and keeps the line")
             self.card, self.card_eq, self._card_pinned = c, c.eq, c.pin
             self._card_look = c.eq.copy() if c.eq else None        # as it will look when it has landed
             self._enter(c, shift=UP * 0.15, seconds=0.45)
@@ -503,9 +545,24 @@ class Lesson(Scene):
         if np.linalg.norm(b - a) > 0.15:
             w.add(Line(b, a, color=T.DIM, stroke_width=2.5))
 
-    def goal(self, text):
+    def _new_page(self, eq=None):
+        """Animations that empty the page around the current line: the finished lines leave upwards, and the line rises to the top in its
+        own colours. Returns (animations, the line as it will stand)."""
+        z, eq = self.zones["main"], eq if eq is not None else self.eq
+        to = self.fit(eq.copy().restore_colors(), "main", "the formula", center=False)
+        self._seat(to, min(z.start, z.y1 - to.height / 2))
+        d = to.get_center() - eq.get_center()
+        out = [FadeOut(r, shift=np.array([0, 0.5, 0]), rate_func=_early) for r in self.rows]
+        out += [FadeOut(self.notes, rate_func=_early)] if len(self.notes) else []
+        same = np.linalg.norm(d) < 0.01 and abs(to.width - eq.width) < 0.01 and all(a.get_fill_color() == b.get_fill_color() for a, b in zip(eq, to))
+        self.rows, self.notes = [], VGroup()
+        return out + ([] if same else [Transform(eq, to, rate_func=_late)]), to
+
+    def goal(self, text, history=False):
         """Why the next moves are made: "לבודד את $v$". It is read where the work happens, then rises to its place on top and stays
-        there until result() ticks it off or another goal replaces it."""
+        there until result() ticks it off or another goal replaces it.
+        In the middle of a derivation the stage is not cleared: the finished lines leave, and the current line rises to the top and goes on
+        from there. history=True keeps the finished lines too."""
         self._flush()
         self._read()
         self._drop_words()
@@ -516,13 +573,22 @@ class Lesson(Scene):
         g = VGroup(ring.next_to(t.lines[0], RIGHT, buff=0.24), t)
         k = min(33 / 46, (T.GOAL.h if len(t.lines) == 1 else T.GOAL.h + 0.35) / g.height)
         home = g.copy().scale(k).move_to(T.GOAL.center)
+        self._first.setdefault("goal", t.text)
+        page = []
         if self.eq is None and not self._stage_busy():
             g.move_to([0, 0.4 if T.WIDE else 1.2, 0])
         else:
             z, y = self._spot("eq" if self.eq is not None else None)
+            if self.eq is not None and not history:
+                page, to = self._new_page()
+                y = to.get_bottom()[1] - UNDER
             g.scale(min(1, z.w / g.width)).move_to([z.center[0], y - g.height / 2, 0])
         self.said.append(dict(t=round(self.clock, 1), text=t.text, n=len(t.text.split()), far=0))
-        self.play(FadeIn(g, scale=0.85), run_time=0.45)
+        if page:
+            with self.middle("goal: page empties"):
+                self.play(*page, FadeIn(g, scale=0.85, rate_func=_last), run_time=1.3)
+        else:
+            self.play(FadeIn(g, scale=0.85), run_time=0.45)
         self.pause(reading_time(text) * 0.75)
         self.done("goal")
         if self._aim is not None:
@@ -569,7 +635,7 @@ class Lesson(Scene):
         """The note at the end of a line: what is done to it, and under that the condition that allows it."""
         g = VGroup()
         if op:
-            g.add(He(op, size=30, color=T.MOVE, weight="MEDIUM", width=2.7) if HEB.search(op) else Eq(r"\big/\;" + op.strip("$"), size=T.MARK_SIZE, color=T.MOVE))
+            g.add(He(op, size=30, color=T.MOVE, weight="MEDIUM", width=2.7) if HEB.search(op) else Eq((r"" if re.search(r"=|\\to\b", op) else r"\big/\;") + op.strip("$"), size=T.MARK_SIZE, color=T.MOVE))
         if cond:
             g.add(He(cond, size=28, color=T.FOCUS, width=2.7, palette=self.colors) if HEB.search(cond) else Eq(cond.strip("$"), size=36, color=T.FOCUS))
         for m in g:
@@ -630,11 +696,13 @@ class Lesson(Scene):
 
     def show(self, tex, sym=None, below=False, glide=None):
         """Puts a new formula on the page. It is a starting point, so it is not compared to anything. The page is emptied first.
-        below=True: it is written under what is there. If it looks much like the line before it, only the difference changes
+        below=True: it is written under what is there. If it looks much like the line before it, or one contains the other, only the difference changes
         (glide=False: always write it anew)."""
         old = self.eq
+        if old is not None and not below and glide is not False and bare(strip_tags(tex)) == bare(old.latex):
+            return self.retag(tex, sym)
         e = self.make(tex, sym)
-        alike = old is not None and SequenceMatcher(None, old.classes, e.classes, autojunk=False).ratio() >= 0.6
+        alike = old is not None and _related(old.classes, e.classes)
         alike = not below and (alike if glide is None else (glide and old is not None))
         self._gate(row=not alike)
         z, notes = self.zones["main"], [FadeOut(self.notes)] if len(self.notes) else []
@@ -661,6 +729,9 @@ class Lesson(Scene):
             else:
                 gone = [FadeOut(r) for r in self.rows] + notes + ([FadeOut(old)] if old is not None else [])
                 self.rows = []
+                for kind, sign in (("line", bare(e.latex)), ("matrix", entries(e.latex))):
+                    if sign:
+                        self._enters(kind, sign)
                 self._seat(e, min(z.start, z.y1 - e.height / 2))
                 self._flush(top=e.get_bottom()[1] - UNDER, about=e.get_y())
                 if gone:
@@ -669,6 +740,25 @@ class Lesson(Scene):
         self.eq = e
         self.pause(0.5)
         self.done("show", e.latex.strip())
+        return e
+
+    def retag(self, tex, sym=None):
+        """The same line with other part names, for the steps that come next. Nothing moves."""
+        old = self.eq
+        if old is None or bare(strip_tags(tex)) != bare(old.latex):
+            raise ValueError("retag() needs the formula that is on screen now, with other @names")
+        self._gate(row=False)
+        e = Eq(tex, size=T.EQ_SIZE * self.big, sym=sym if sym is not None else old.sym, colors=self.colors)
+        e.scale(old.width / e.width).move_to(old)
+        now = [g.get_fill_color() for g in old]
+        tint = [(g, e.base[i]) for i, g in enumerate(e) if len(now) == len(e) and now[i] != e.base[i]]
+        for g, c in zip(e, now):
+            g.set_color(c)
+        self.remove(old)
+        self.add(e)
+        self.eq = e
+        if tint:
+            self.play(*[g.animate.set_color(c) for g, c in tint], run_time=0.3)
         return e
 
     def _check(self, A, B, check, why_not):
@@ -974,45 +1064,56 @@ class Lesson(Scene):
         self._flush()
         self._read()
         self._drop_words()
+        self._left = self._on_stage()
         gone = self._leaving([*self._frame(), *keep])
         if gone:
             self.play(*gone, run_time=0.4)
         self.eq = self.card = self.card_eq = self._card_look = self.mat = self.log = None
         self.rows, self.notes, self.plots, self.extras, self._card_pinned = [], VGroup(), [], [], False
 
-    def section(self, title, keep=(), layout=None, graph=True):
-        """The next part of the video on the same stage: the title changes, the graph (axes, curves, body, level) stays,
-        and only marks, formulas, words and the goal leave. keep: "eq" for the current formula, or objects that should stay too.
-        Use it whenever the next part shows something that is already on screen. Do not call it inside a loop."""
+    def section(self, title, keep=(), layout=None, graph=True, line=True):
+        """The next part of the video on the same stage: the title changes, the graph (axes, curves, body, level) stays, the current line
+        rises to the top of the page, and only the finished lines, marks and words leave. line=False: the line leaves too.
+        A goal that was not reached yet stays on top; a ticked one leaves.
+        keep: other objects that should stay. Use it whenever the next part goes on from something on screen. Do not call it inside a loop."""
         self._flush()
         self._read()
         self._sweep(force=True)
         keep = list(keep) if isinstance(keep, (list, tuple)) else [keep]
         old, self.zones = self.zones, LAYOUTS[layout] if layout else self.zones
         self.layout = layout or self.layout
-        stay = [self._name, self._bar, *[k for k in keep if isinstance(k, Mobject)]]
+        aim = self._aim if self._aim is not None and not getattr(self._aim, "met", False) else None
+        stay = [self._name, self._bar, aim, *[k for k in keep if isinstance(k, Mobject)]]
         plots = getattr(self, "plots", [])
         if not graph or repr(old.get("graph")) != repr(self.zones.get("graph")):
             plots = []
         for p in plots:
             stay += p.base()
-        eq = self.eq if "eq" in keep else None
-        anims = self._leaving([*stay, eq])
+        eq = self.eq if line or "eq" in keep else None
+        mat, log = (self.mat, self.log) if line and self.mat is not None and self.zones is old else (None, None)
+        self._left = self._on_stage()
+        for k, stays in (("line", eq), ("matrix", eq or mat), ("curve", plots)):
+            if stays:
+                self._left.pop(k, None)
+        anims = self._leaving([*stay, eq, mat, log])
         if eq is not None:
-            z = self.zones["main"]
-            to = self._seat(self.fit(eq.copy(), "main", "the formula", center=False), min(z.start, z.y1 - eq.height / 2))
-            if np.linalg.norm(to.get_center() - eq.get_center()) > 0.01 or abs(to.width - eq.width) > 0.01:
-                anims.append(eq.animate.scale(to.width / eq.width).move_to(to))
+            self.rows, self.notes = [], VGroup()
+            for a in anims:
+                a.rate_func = _early
+            anims += self._new_page(eq)[0]
         self._part += 1
         self.sections.append((title, round(self.clock, 2)))
         self._header(title)
         if anims:
-            self.play(*anims, run_time=0.45)
+            with self.middle("section: page empties"):
+                self.play(*anims, run_time=1.0 if eq is not None else 0.45)
         ids = {id(k) for k in stay if k is not None}
         for p in plots:
             p.remove(*[m for m in p.submobjects if id(m) not in ids])
         self.plots, self.extras, self.rows, self.notes, self.eq = plots, [], [], VGroup(), eq
-        self.words = self.card = self.card_eq = self._card_look = self.mat = self.log = self._aim = None
+        self.words = self.card = self.card_eq = self._card_look = None
+        self._aim = aim
+        self.mat, self.log = mat, log
         self._card_pinned = False
         self._known = set()
 
@@ -1036,6 +1137,9 @@ class Lesson(Scene):
         """Empties the stage and returns the free area. Waiting words go on top of it, next to the panel."""
         w, self._new = self._new, None
         self.clear()
+        self._left = {}                                      # a panel is new content; what was before it may come back after it
+        for k in ("line", "matrix", "curve"):
+            self._first.setdefault(k, None)
         z = self.zones["main"] if self.layout == "full" else T.PAGE
         top = z.y1
         if w is not None:

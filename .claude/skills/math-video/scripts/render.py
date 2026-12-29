@@ -167,7 +167,7 @@ def sheets(res, build):
     return files
 
 
-def report(res):
+def report(res, again=()):
     bad, total, open_, warned, said = 0, 0.0, [], 0, []
     for name, (code, err, rep) in res.items():
         if code:
@@ -187,6 +187,9 @@ def report(res):
         for w in rep["warnings"]:
             warned += 1
             print(f"     warning {w}")
+    for r in again:
+        bad += 1
+        print(f"\n[ERROR] {r}")
     if open_:
         print("\nNot verified by machine - re-derive each one yourself before rendering:")
         for n, s in open_:
@@ -195,8 +198,26 @@ def report(res):
         far = [q["far"] for q in said if q["far"]]
         print(f"\nwords: {len(said)} sentences, {sum(q['n'] for q in said)} words, {sum(q['n'] for q in said) * 60 / total:.0f} per minute"
               + (f"; from the words to what they talk about: {sum(far) / len(far):.1f} units on average, {max(far):.1f} at most" if far else ""))
+    seen = list(dict.fromkeys(s for *_, rep in res.values() if rep for s in rep["symbols"]))
+    if seen:
+        print(f"\nsymbols on screen: {'  '.join(seen)}\n  explained in the material -> explained in the video too; only used there -> assumed known; not there -> replace it or say what it is")
     print(f"\ntotal {int(total // 60)}:{int(total % 60):02d}   errors {bad}   warnings {warned}   unverified {len(open_)}")
     return bad
+
+
+def restarts(todo, res):
+    """Neighbouring scenes in which the second one builds again what the first one had on screen when it ended."""
+    names = {"line": "the same line", "matrix": "the same matrix", "curve": "the same graph", "goal": "the same goal"}
+    out = []
+    for (a, *_), (b, *_) in zip(todo, todo[1:]):
+        x, y = (res.get(n, (1, "", None))[2] for n in (a, b))
+        if not x or not y or y.get("fresh"):
+            continue
+        same = [names[k] for k, v in y["first"].items() if v and x["last"].get(k) and (v in x["last"][k] if k == "curve" else v == x["last"][k])]
+        if same:
+            out.append(f"{b} opens with {' and '.join(same)} that {a} ended with, so the screen is cleared and built again. Make them one class: "
+                       f"goal() for a new purpose, section() for a new title")
+    return out
 
 
 def join(path, res, build, quality, out):
@@ -230,7 +251,7 @@ def main():
     path = a.lesson.resolve()
     build = path.parent / "build" / (path.stem + ("_wide" if a.format == "wide" else ""))
     res = run_all(path, a.scene, a.cmd, a.quality, build, a.jobs)
-    bad = report(res)
+    bad = report(res, restarts(scenes(path), res))
     if a.cmd == "check":
         for f in sheets(res, build):
             print("sheet:", f)

@@ -31,13 +31,35 @@ Four channels, each with one job. When something is said in the right channel, i
 ## Workflow
 
 1. **Set up** (once per machine, 1-2 minutes, no effect if done): `bash <skill>/scripts/setup.sh`. Run it in the background while you do steps 2-3.
-2. **Read all the material.** Look at pages as images: formulas and handwriting do not survive text extraction. List every definition, theorem, proof, example and condition in it. If the source has an error or a gap, work out the right version and tell the user; do not animate a mistake.
-3. **Cut it into videos and scenes.** One video answers one question in 1-2.5 minutes. A chapter becomes several videos; say which, and start with the first. Choose the scene order from "Scene templates". For a proof, write out the full chain of lines before any code, and next to each line its goal and its condition.
+2. **Read all the material.** Look at pages as images: formulas and handwriting do not survive text extraction. List every definition, theorem, proof, example and condition in it, and every symbol, with whether the material explains it (see "Symbols"). If the source has an error or a gap, work out the right version and tell the user; do not animate a mistake.
+3. **Cut it into videos and scenes.** See "One video or several". Choose the scene order from "Scene templates". For a proof, write out the full chain of lines before any code, and next to each line its goal and its condition.
 4. **Write `lesson.py`** in a working folder outside the user's project (unless they ask for it there). Start from `assets/lesson_template.py`. Read `references/api.md` before writing: it has the exact call for each step, tool, matrix operation and graph.
 5. **Check**: `bash <skill>/scripts/mathvideo.sh check lesson.py`. Takes seconds and makes no video. It verifies the math of every step, the fit of every line, counts the words, and writes contact sheets.
-6. **Look at every contact sheet** with the Read tool. The check cannot see everything. Look for: a part that flies to the wrong place, a part that fades out in mid-step because it was not named, a term crossing the equals sign when it was not moved there, digits of one number flying into another number (use `combine` for arithmetic), a sentence that repeats a mark, a step whose reason a student would ask about and nothing answers.
+6. **Look at every contact sheet** with the Read tool. The check cannot see everything. Look for: a part that flies to the wrong place, a part that fades out in mid-step because it was not named, a term crossing the equals sign when it was not moved there, digits of one number flying into another number (use `combine` for arithmetic), a sentence that repeats a mark, a step whose reason a student would ask about and nothing answers, a frame that is nearly empty between two frames that show the same thing.
 7. **Render**: `bash <skill>/scripts/mathvideo.sh render lesson.py -o <name>.mp4` (1080x1920; run it in the background). Unchanged scenes are reused, so a fix costs only its own scene. `-q draft` gives a fast small version.
 8. **Deliver** the MP4 with the file-sending tool. In 2-4 lines, in the user's language: what the video covers, what was left out, any error found in the source, and any step that was verified by hand and not by the machine.
+
+## One video or several
+
+One video answers **one question**, in 1-2.5 minutes. So the material decides the number, not a fixed rule:
+
+- One theorem, one proof, one exercise → one video.
+- A few pages or a chapter → a numbered series, one lesson file for each question. Say the division in one line per video (question, pages) and go on without waiting for approval. Send each video when it is ready, in the order of study.
+- Each item in the list from step 2 belongs to exactly one video. What was left out on purpose is named when delivering.
+- Every video stands alone: it opens with its own question, and a result from an earlier one comes on a card (`why`), not as a derivation done again.
+- If the user asks for a single video, put everything in one lesson file; the bar on top and the chapters do the dividing. A sentence like "תעשה לי מזה סרטון" about a long chapter is not such a request.
+
+## Symbols
+
+The viewer has read some of the material and not all of it, so the material itself says what needs explaining. Go over the symbols of every video by this rule:
+
+| The symbol | What to do |
+|---|---|
+| is in the material, without an explanation | The viewer knows it. Use it exactly as written there, and do not explain. |
+| is in the material, and the material explains it | Explain it in the video too, at its first appearance: `say("$U_0$ הוא עומק הבור.", at="u")`, or `symbols` when several come together in one formula. |
+| is not in the material | First try to do without it: use the letter or the form that the material uses (its $U$, not your $V$), or write it out. If it is really needed, such as $k$ when completing a square, say what it is in one short line at the moment it appears, beside it. A sign of ordinary school algebra (√, ±, ≠, :) needs no words. |
+
+Never change a letter of the material to a more usual one, and never use one letter for two things. The check prints `symbols on screen: ...`: go over that list once against the material before rendering. When delivering, name the symbols you added.
 
 ## Naming parts: this is what makes the motion right
 
@@ -90,24 +112,40 @@ self.cancel(["h", "d"], r"\lim_{h\to 0}(2x+h)", cond=r"h\ne 0")
 ```
 
 - Lines are written downwards like in a notebook, with the `=` signs under each other. The finished line stays, dimmed, with its mark, so the viewer can look back at what was done. The page scrolls by itself.
-- A goal lasts 3-7 steps. When the purpose changes, call `goal` again; it is read where the work happens and then rises to the top.
+- A goal lasts 3-7 steps. When the purpose changes, tick it with `reached()` and call `goal` again. The next section says what happens then.
 - Words and motion start together. The words stay until they can have been read, and only the next sentence waits for that. So a sentence is about the step right after it, never about one that already happened.
 - One `why` card for a rule that is not obvious, once. A repeated rule needs only its mark.
-- **One stage per topic.** Clearing the screen and building the same picture again breaks the thread. When the next part is about something already on screen, stay in the same class and call `section("הכותרת הבאה")`: the title changes, the graph with everything on it stays, and formulas and marks leave. A new class is for a real change of content.
 - No Hebrew inside formulas, no niqqud. Math inside a sentence is a short token in dollars, `$x_0$`; the check rejects raw math in Hebrew text.
+
+## The stage is never cleared for something that stays
+
+An equation that vanishes and is written again looks like a new equation, and the viewer has to compare the two to find out that nothing happened. So what goes on must stay in sight, and only what is finished leaves:
+
+| What changes | Call | What is seen |
+|---|---|---|
+| only the purpose ("לפשט" → "לבודד את x") | `goal(...)` | the grey finished lines leave, the current line rises to the top, the new goal is read under it and takes its place |
+| the title too | `section("הכותרת")`, then `goal` | the same, and the title changes. The graph and an unfinished goal stay |
+| from a graph to a derivation, or to a matrix | `section("הכותרת", layout="derive")` | the graph leaves, and the formula under it rises and goes on. `matrix(...)` picks up the numbers of a matrix that stands in the line |
+| only which parts have names | `retag(same line, new @names)` | nothing |
+| a value or a letter in the formula | `substitute`, `morph(..., keep=False)` | that part alone |
+| everything: other topic, other objects | a new class | the stage empties |
+
+Write the body of a lesson as **one class** with goals and sections. The usual lesson is `Opening`, one long class, and perhaps a panel at the end. Before a new class, ask what on the screen now also appears in the first seconds of the next one; if there is anything, it is not a new class. Before `show()` in the middle of a derivation, ask whether the line can be reached from the current one by a step; then it is a step.
+
+The check refuses a line, a matrix, a graph or a goal that is cleared and built again, within a class and between classes. The way out is one of the calls above. `fresh = True` on the class is only for a repetition that is itself the point.
 
 ## Scene templates
 
-Pick by material. Each scene is a class; each class or `section` is a segment of the bar on top.
+Pick by material. The parts below are sections of one class where they share something on screen, and classes where they do not. Each class or `section` is a segment of the bar on top.
 
-- **הוכחה או פיתוח נוסחה**: `opening` with the question → the derivation, cut into scenes of 4-7 steps with one goal each; the first sentence says what blocks the naive way and which idea gets around it → what breaks without a condition (`trap` or a counterexample), or `branches` for the cases.
+- **הוכחה או פיתוח נוסחה**: `opening` with the question → the derivation in one class, with a new goal every 3-7 steps; the first sentence says what blocks the naive way and which idea gets around it → what breaks without a condition (`trap` or a counterexample), or `branches` for the cases.
 - **הגדרה או מושג**: a picture or a concrete case that needs the concept (`plot`, `plane`, `table`) → the formula → `symbols`, unpacking each sign → a case that satisfies it, and one that fails and why.
 - **שיטת פתרון או אלגוריתם**: how a question of this type is recognised → one full example, step by step → `think` before the decisive step of a second example → the common `trap`.
 - **תרגיל בודד**: what is asked, as the goal → the solution → a check by substitution, or against a graph.
-- **פיצול למקרים (פרמטר, אי רציפות)**: `branches` for the map → one scene per case. Say why the split exists.
+- **פיצול למקרים (פרמטר, אי רציפות)**: `branches` for the map → one part per case. Say why the split exists.
 - **פיזיקה עם אנרגיה פוטנציאלית** (קפיץ, מולקולה, כבידה, מטען בבור): one energy diagram for the whole video, with `energy(...)` and `section`. The body moves by the real equation of motion, so the graph and the motion explain each other. See "Energy diagrams" in the reference and `examples/energy_spring.py`.
 
-After two or three derivation scenes, a picture. When a graph and a formula describe the same thing, put them together in `layout="split"` and move them one after the other. A list of bullets is reading; use `bullets` only when the material itself is a list.
+After two or three goals of derivation, a picture. When a graph and a formula describe the same thing, put them together in `layout="split"` and move them one after the other. A list of bullets is reading; use `bullets` only when the material itself is a list.
 
 ## Where things go
 

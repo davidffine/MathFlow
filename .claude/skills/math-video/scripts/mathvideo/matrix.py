@@ -1,10 +1,11 @@
 """Matrix steps in which every number is seen being computed. Values come from SymPy, never by hand."""
+from difflib import SequenceMatcher
 import sympy as sp
-from manim import (VGroup, VMobject, Line, Circle, FadeIn, FadeOut, Create, LaggedStart, Transform, AnimationGroup, SurroundingRectangle,
+from manim import (VGroup, VMobject, Line, Circle, FadeIn, FadeOut, Create, LaggedStart, Transform, ReplacementTransform, AnimationGroup, SurroundingRectangle,
                    UP, DOWN, LEFT, RIGHT)
 from . import theme as T
 from .theme import LayoutError
-from .tex import Eq
+from .tex import Eq, bare
 from .morph import fly
 
 
@@ -130,12 +131,31 @@ class MatrixSteps:
         return SurroundingRectangle(cells, buff=0.13, corner_radius=0.1, color=color, stroke_width=3.5, fill_color=color, fill_opacity=0.24).set_z_index(-1)
 
     def matrix(self, M, bar=0, size=58):
-        """Shows a matrix. bar=1 draws the augmented-matrix line before the last column."""
+        """Shows a matrix. bar=1 draws the augmented-matrix line before the last column.
+        If the current line holds the same numbers (a system, or the matrix itself), they fly from it into their places."""
         old, self.mat = self.mat, self._place_mat(Mat(M, bar=bar, size=size))
         if old is not None:
             self.play(FadeOut(old), run_time=0.3)
-        self.play(Create(self.mat.frame), LaggedStart(*[FadeIn(e, scale=0.6) for r in self.mat.cells for e in r], lag_ratio=0.08),
-                  run_time=1.2)
+        cells = [e for r in self.mat.cells for e in r]
+        line, self.eq = self.eq, None
+        glyphs = [(g, c) for e in cells for g, c in zip(e, e.classes)]
+        pairs = [] if line is None else [(i + k, j + k) for i, j, n in SequenceMatcher(None, line.classes, [c for _, c in glyphs], autojunk=False).get_matching_blocks()
+                                         for k in range(n)]
+        if len(pairs) >= 0.6 * len(glyphs):
+            took, got = {i for i, _ in pairs}, {j for _, j in pairs}
+            goes = [FadeOut(r) for r in self.rows] + ([FadeOut(self.notes)] if len(self.notes) else [])
+            self.remove(line)
+            self.add(*line)
+            with self.middle("matrix from the line"):
+                self.play(*goes, *[ReplacementTransform(line[i], glyphs[j][0]) for i, j in pairs], *[FadeOut(g) for i, g in enumerate(line) if i not in took],
+                          *[FadeIn(g) for j, (g, _) in enumerate(glyphs) if j not in got], FadeIn(self.mat.frame), run_time=1.3)
+            self.remove(*line, *[g for g, _ in glyphs])
+        else:
+            self._enters("matrix", "|".join(bare(sp.latex(v)) for v in self.mat.M))
+            goes = [FadeOut(m) for m in (line, *self.rows, *([self.notes] if len(self.notes) else [])) if m is not None]
+            self.play(*goes, Create(self.mat.frame), LaggedStart(*[FadeIn(e, scale=0.6) for e in cells], lag_ratio=0.08), run_time=1.2)
+        self.rows, self.notes = [], VGroup()
+        self.add(self.mat)
         self.pause(0.5)
         self.done("matrix", lx(self.mat.M))
         return self.mat

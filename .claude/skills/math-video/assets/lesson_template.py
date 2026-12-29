@@ -10,12 +10,13 @@ class Opening(Lesson):                      # 1. הנושא והשאלה שהס�
         self.opening("נגזרת לפי ההגדרה", "כמה תלול הגרף בנקודה אחת?")
 
 
-class Picture(Lesson):                      # 2. קודם רואים את הרעיון
+class Slope(Lesson):                        # 2. הגוף: מחלקה אחת, במה אחת. כלום לא נמחק ונבנה מחדש
     title = "מה מחפשים"
     layout = "split"
     colors = {"t": ALT, "b": FOCUS}          # כמו הצבעים של שתי הצלעות בגרף
 
     def construct(self):
+        # קודם רואים את הרעיון
         self.goal("שיפוע בנקודה אחת")
         P = self.plot(x=(-0.6, 3.4), y=(-1, 8))
         P.curve("x**2", label="y=x^2", label_x=2.3)
@@ -23,28 +24,30 @@ class Picture(Lesson):                      # 2. קודם רואים את הרע
         self.show(r"\frac{@t{f(x+h)-f(x)}}{@b{h}}")
         self.say("מקרבים את השנייה לראשונה, והחותך הופך למשיק.")
         P.secant_to_tangent("x**2", 1.0, h=1.6)
+        self.morph(r"\lim_{h\to 0}\frac{@t{f(x+h)-f(x)}}{@b{h}}", kind="limit", keep=False,
+                   check=False, because="זו הגדרת הנגזרת")
         self.reached()
 
-
-class Derive(Lesson):                       # 3. הפיתוח: מטרה אחת, הסימונים אומרים מה עושים
-    title = "החישוב"
-    colors = {"h": ALT, "d": ALT}
-
-    def construct(self):
+        # הפיתוח: הכותרת מתחלפת, הגרף יורד, והנוסחה שכבר על המסך עולה וממשיכה
+        self.section("החישוב", layout="derive")
         self.goal("להיפטר מה־$h$ שבמכנה")
-        self.say("הצבה של אפס נותנת אפס חלקי אפס. קודם מפשטים.")   # למה כל המהלך הזה קורה
-        self.show(r"\lim_{h\to 0}\frac{@a{(x+h)^2}-x^2}{@d{h}}")
-        self.split("a", ["p", "q", "r"], r"\lim_{h\to 0}\frac{@p{x^2}@q{+2xh}@r{+h^2}@m{-x^2}}{@d{h}}", op="פותחים סוגריים")
-        self.cancel(["p", "m"], r"\lim_{h\to 0}\frac{2x@h{h}+@h{h}^2}{@d{h}}")
-        self.factor_out("h", r"\lim_{h\to 0}\frac{@h{h}(2x+h)}{@d{h}}")
+        self.why(tex=r"f(x)=x^2")
+        self.substitute("t", r"\lim_{h\to 0}\frac{@a{(x+h)^2}-x^2}{@b{h}}", check=False, because="f(x+h)=(x+h)^2, f(x)=x^2")
+        self.split("a", ["p", "q", "r"], r"\lim_{h\to 0}\frac{@p{x^2}@q{+2xh}@r{+h^2}@m{-x^2}}{@b{h}}", op="פותחים סוגריים")
+        self.cancel(["p", "m"], r"\lim_{h\to 0}\frac{2x@h{h}+@h{h}^2}{@b{h}}")
+        self.factor_out("h", r"\lim_{h\to 0}\frac{@h{h}(2x+h)}{@b{h}}")
         self.say("$h$ מתקרב לאפס, אבל אף פעם לא שווה לו.")          # למה מותר לצמצם
-        self.cancel(["h", "d"], r"\lim_{h\to 0}(2x+@e{h})", cond=r"h\ne 0")
+        self.cancel(["h", "b"], r"\lim_{h\to 0}(2x+@e{h})", cond=r"h\ne 0")
+        self.reached()
+
+        # רק המטרה מתחלפת: השורות הגמורות יורדות מהמסך, והשורה הנוכחית עולה
+        self.goal("לחשב את הגבול")
         self.substitute("e", r"2x+@e{0}", op=r"h\to 0")
         self.morph(r"2x", kind="tidy")
         self.result()
 
 
-class Trap(Lesson):                         # 4. איפה טועים
+class Trap(Lesson):                         # 3. איפה טועים
     title = "מלכודת"
     layout = "full"
 
