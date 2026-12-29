@@ -130,11 +130,15 @@ class Lesson(Scene):
         if left > 0.05:
             self.wait(left)
 
-    def _gate(self):
-        """The first step under a new caption starts with it. A further step waits until the caption was read."""
+    def _own_words(self):
+        """Something is about to happen: after section(), the caption on screen must not be that of the part before."""
         if self._stale:
             self.warn(f'the part "{self.sections[-1][0]}" starts under the caption of the part before it: say() something first')
             self._stale = False
+
+    def _gate(self):
+        """The first step under a new caption starts with it. A further step waits until the caption was read."""
+        self._own_words()
         if not self._new_words:
             self._read()
         self._new_words = False

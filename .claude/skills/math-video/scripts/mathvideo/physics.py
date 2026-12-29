@@ -124,6 +124,7 @@ class Energy(Plot):
 
     def reshape(self, U, domain=None, run_time=2.0):
         """The curve bends into another U(x), on the same axes. A body on it rides along."""
+        self.scene._own_words()
         f0, f1, d0, d1 = self.f, fn(U), self.domain, domain or self.domain
 
         def step(k):
@@ -135,6 +136,7 @@ class Energy(Plot):
 
     def view(self, x=None, y=None, domain=None, xt=None, yt=None, run_time=2.2):
         """Zooms the same graph to other axis ranges. xt / yt: the ticks to have at the end (default: the present ones)."""
+        self.scene._own_words()
         x, y, domain = x or self.x, y or self.y, domain or self.domain
         want = [(v, tex, True) for v, tex in xt] if xt is not None else [(t.v, t.tex, True) for t in self.tks if t.on_x]
         want += [(v, tex, False) for v, tex in yt] if yt is not None else [(t.v, t.tex, False) for t in self.tks if not t.on_x]
@@ -237,6 +239,7 @@ class Energy(Plot):
 
     def set_level(self, E, label=None, run_time=2.0, below=None):
         """Raises or lowers the energy line; the kinetic bar of the body changes with it. below: moves its name under the line."""
+        self.scene._own_words()
         old = self.line[1] if len(self.line) > 1 else None
         E0, g = self.qe.get_value(), self.line
         if old is not None and below is not None and abs(E - E0) > 1e-9:
@@ -400,7 +403,12 @@ class Energy(Plot):
 
     def body(self, x, show="UK", E=None, tagU="U", tagK="E_k", fscale=None):
         """Puts the body on the curve. show: any of U K (bars), F (force), T (tangent), v (velocity arrow on the drawing).
-        A body that is already there slides to x, and its bars and arrows change in place."""
+        A body that is already there slides to x, and its bars and arrows change in place.
+        If a hill above the energy line is in the way, it disappears and appears at x instead."""
+        if self.live is not None and self.line is not None and self.E is not None:
+            way = np.linspace(self.qx.get_value(), x, 80)
+            if max(self.f(q) for q in way) > max(self.E, self.f(way[0]), self.f(x)) + 1e-6:
+                self.hide_body()                      # a hill in between: it may not slide through a place it cannot reach
         old = self.live
         if old is not None and abs(x - self.qx.get_value()) > 1e-6:
             self.qv.set_value(0)
@@ -512,6 +520,7 @@ class Energy(Plot):
         """Real motion under U. Starts at x0 with v0, or with the speed that the level E gives there (at rest if E = U).
         Stops after `turns` reversals, at x = `until`, when the body leaves the axes, or after tmax.
         friction > 0 takes energy out, and the level line sinks with it."""
+        self.scene._own_words()
         x0 = self.qx.get_value() if x0 is None else x0
         if v0 is None:
             v0 = dir * math.sqrt(max(0.0, 2 * (self.qe.get_value() - self.f(x0)) / self.m))

@@ -103,7 +103,7 @@ D.run(turns=2, seconds=7)                  # real motion, integrated from m x'' 
 
 | call | effect |
 |---|---|
-| `D.body(x, show="UK")` | bars `U` `K`, force `F`, tangent `T`, velocity `v` (on the strip); `hide_body()` |
+| `D.body(x, show="UK")` | bars `U` `K`, force `F`, tangent `T`, velocity `v` (on the strip). It never slides through a hill that is above the energy line: it disappears and appears on the other side. `hide_body()` |
 | `D.run(x0, v0, dir=, turns=, until=, seconds=, friction=)` | motion by the laws; the speed on screen is the true one, scaled. `friction>0` sinks the level |
 | `D.slide(x1, x2, seconds=)` | moves the body by hand, to read values. Say that this is not its motion |
 | `D.level(E)`, `D.set_level(E)`, `D.drop_level()` | the energy line; `below=True` puts its name under it |
