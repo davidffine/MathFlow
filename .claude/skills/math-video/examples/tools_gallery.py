@@ -2,6 +2,20 @@
 from mathvideo import *
 
 
+class Marks(Lesson):
+    title = "סימוני פעולה"
+    colors = {"k": ALT}
+
+    def construct(self):
+        self.goal("לבודד את $x$")                                   # למה כל המהלך קורה
+        self.show(r"@a{3}(@p{x}@q{-2}) = @k{k}")
+        self.distribute("a", ["p", "q"], r"3x@n{-6} = @k{k}")       # הסימון נכתב לבד
+        self.move_across("n", r"3x = @k{k}@n{+6}")
+        self.both_sides("d", r"\frac{3x}{@d{3}} = \frac{@k{k}+6}{@d{3}}")
+        self.morph(r"x = \frac{@k{k}+6}{3}", kind="reduce")
+        self.result()
+
+
 class Frames(Lesson):
     title = "מסגרות וסימונים"
 
@@ -68,7 +82,7 @@ class Trap(Lesson):
     layout = "full"
 
     def construct(self):
-        self.trap(r"\sqrt{x^2} = x", r"\sqrt{x^2} = |x|", "שורש ריבועי אף פעם לא שלילי, גם כשהנעלם שלילי.")
+        self.trap(r"\sqrt{x^2} = x", r"\sqrt{x^2} = |x|", "שורש אף פעם לא שלילי, גם כשהנעלם שלילי.")
 
 
 class Cases(Lesson):
@@ -97,7 +111,7 @@ class Line1(Lesson):
     layout = "full"
 
     def construct(self):
-        self.say("מסמנים איפה הביטוי חיובי. עיגול ריק: הנקודה לא שייכת לפתרון.")
+        self.say("ירוק: הביטוי חיובי. עיגול ריק: הנקודה לא שייכת.")
         self.number_line(-4, 5, points=[(-1, "open", "-1"), (3, "open", "3")], signs=["+", "-", "+"], shade=[(None, -1), (3, None)])
 
 

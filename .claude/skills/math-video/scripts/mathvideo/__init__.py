@@ -1,6 +1,6 @@
 """Everything a lesson file needs:  from mathvideo import *"""
 from manim import *            # raw Manim stays available for special drawings
-from .theme import (MOVE, CANCEL, NEW, FOCUS, ALT, INK, DIM, PANEL, EDGE, BG, CYCLE, POT, KIN, TOT, FORCE, Zone, LAYOUTS, STAGE, CAPTION,
+from .theme import (MOVE, CANCEL, NEW, FOCUS, ALT, INK, SOFT, DIM, PANEL, EDGE, BG, CYCLE, POT, KIN, TOT, FORCE, WIDE, Zone, LAYOUTS, STAGE,
                     LayoutError, MathError)
 from .tex import Eq
 from .hebrew import He, reading_time

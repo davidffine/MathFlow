@@ -27,5 +27,11 @@ for want, a, b in CASES:
 if compare(r"\sqrt{x+2}=x", r"x+2=x^2", one_way=True)[0] != "ok":
     bad += 1
     print("one-way step was rejected")
-print(f"{len(CASES) + 1 - bad}/{len(CASES) + 1} passed")
+for want, a, b, pos in [("ok", r"v^2=\frac{2GM}{R}", r"v=\sqrt{\frac{2GM}{R}}", "v"), ("failed", r"v^2=\frac{2GM}{R}", r"v=\sqrt{\frac{2GM}{R}}", ""),
+                        ("ok", r"\sqrt{a^2}", "a", "a"), ("failed", r"\sqrt{a^2}", "a", "")]:
+    if compare(a, b, positive=pos)[0] != want:
+        bad += 1
+        print("positive letters:", a, "->", b, "with", pos or "none", "gave", compare(a, b, positive=pos))
+n = len(CASES) + 5
+print(f"{n - bad}/{n} passed")
 sys.exit(bool(bad))

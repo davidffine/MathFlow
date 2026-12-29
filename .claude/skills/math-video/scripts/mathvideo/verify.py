@@ -100,10 +100,13 @@ def _num(e, env):
     return v.real
 
 
+_POSITIVE = set()
+
+
 def _envs(syms, n, seed=7, positive=False):
     r = random.Random(seed)
     for _ in range(n):
-        yield {s: sp.Rational(r.randint(3 if positive else -350, 350), 97) for s in syms}
+        yield {s: sp.Rational(r.randint(3 if positive or str(s) in _POSITIVE else -350, 350), 97) for s in syms}
 
 
 def _close(a, b): return abs(a - b) <= 1e-7 * (1 + abs(a) + abs(b))
@@ -197,6 +200,8 @@ def _same_equation(A, B, var, one_way):
             ra, rb = _roots(A, var, env), _roots(B, var, env)
             if ra is None or rb is None:
                 continue
+            if str(var) in _POSITIVE:
+                ra, rb = [x for x in ra if x > 0], [x for x in rb if x > 0]
             at = f"{var}=%.5g" + (" when " + ", ".join(f"{k}={v}" for k, v in env.items()) if env else "")
             for x in ra:
                 if not _holds(B, var, x, env):
@@ -248,8 +253,11 @@ def _alts(x, funcs):
     return list(x) if isinstance(x, (list, tuple)) else [x]
 
 
-def compare(a, b, var=None, one_way=False, funcs=FUNCS):
-    """a, b: LaTeX strings, sympy objects, or lists of alternatives. one_way: b may gain solutions."""
+def compare(a, b, var=None, one_way=False, funcs=FUNCS, positive=()):
+    """a, b: LaTeX strings, sympy objects, or lists of alternatives. one_way: b may gain solutions.
+    positive: names of letters that are known to be > 0, so v^2 = a may become v = sqrt(a)."""
+    global _POSITIVE
+    _POSITIVE = {str(p) for p in positive}
     A, B = _alts(a, funcs), _alts(b, funcs)
     if not A or not B:
         return "unverified", "the formula could not be read automatically"
@@ -302,11 +310,11 @@ def _denominators(alts):
 
 
 def domain_change(a, b, funcs=FUNCS):
-    """Factors that were in a denominator on one line only: 'x - 1' means the step needs x != 1."""
+    """Factors that were in a denominator on one line only: x - 1 means the step needs x != 1."""
     try:
         A, B = _alts(a, funcs), _alts(b, funcs)
         if not A or not B or any(isinstance(q, (sp.Limit, sp.Integral)) for e in A + B for q in sp.preorder_traversal(e)):
             return []
-        return sorted(str(f) for f in _denominators(A) ^ _denominators(B))
+        return sorted(_denominators(A) ^ _denominators(B), key=str)
     except (_Slow, Exception):
         return []

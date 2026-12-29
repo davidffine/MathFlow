@@ -34,7 +34,15 @@ def mapping(z, x, y, equal=False):
     return ux, uy, np.array([z.center[0] - 0.1 - ux * (x[0] + x[1]) / 2, z.center[1] - 0.05 - uy * (y[0] + y[1]) / 2, 0])
 
 
-class Plot(VGroup):
+class _OnScene(VGroup):
+    """A drawing that knows its scene. A copy of it (every fade makes one) shares the scene instead of copying it."""
+
+    def __deepcopy__(self, memo):
+        memo[id(self.scene)] = self.scene
+        return super().__deepcopy__(memo)
+
+
+class Plot(_OnScene):
     """Axes in a zone. Every method draws itself with an animation and returns the object it drew."""
 
     def __init__(self, scene, x=(-4, 4), y=(-3, 3), zone="graph", ticks=1, names=("x", "y"), equal=False, cross=None, show=True):
@@ -248,7 +256,7 @@ def _clip(p, q, z):
     return (p + t0 * d, p + t1 * d) if t0 < t1 else None
 
 
-class Plane(VGroup):
+class Plane(_OnScene):
     """A grid that a 2x2 matrix bends in front of the viewer. Vectors move with it."""
 
     def __init__(self, scene, unit=0.75, zone="graph", reach=14):

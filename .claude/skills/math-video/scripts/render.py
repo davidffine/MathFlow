@@ -2,6 +2,7 @@
 
   mathvideo.sh check  lesson.py [Scene ...]             errors, report and contact sheets; no video, takes seconds
   mathvideo.sh render lesson.py [-q draft|final] [-o out.mp4] [Scene ...]
+  -f tall (default, a phone held upright) | wide (a computer screen)
 """
 import argparse
 import ast
@@ -17,12 +18,18 @@ import traceback
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-QUALITY = {"draft": (854, 480, 15), "final": (1920, 1080, 30)}
+QUALITY = {"draft": (480, 15), "final": (1080, 30)}      # short side of the picture, frames per second
+
+
+def pixels(short):
+    """Width and height in the chosen format."""
+    long = round(short * 16 / 9 / 2) * 2
+    return (long, short) if os.environ.get("MV_FORMAT") == "wide" else (short, long)
 
 
 def scenes(path):
     """(name, source that affects it, number of parts) of the top-level Lesson classes in file order. A part is the scene
-    itself or a section() inside it; each has a dot at the top of the screen and a chapter in the video."""
+    itself or a section() inside it; each has a piece of the bar at the top of the screen and a chapter in the video."""
     src = path.read_text(encoding="utf-8")
     tree = ast.parse(src)
     classes = [n for n in tree.body if isinstance(n, ast.ClassDef)]
@@ -51,10 +58,12 @@ def worker(path, name, mode, quality, build, env, log):
     os.dup2(fd, 1)
     os.dup2(fd, 2)
     from manim import config
-    w, h, fps = (960, 540, 15) if mode == "check" else QUALITY[quality]
+    short, fps = (540, 15) if mode == "check" else QUALITY[quality]
+    w, h = pixels(short)
     config.update(dict(pixel_width=w, pixel_height=h, frame_rate=fps, disable_caching=True, progress_bar="none",
                        media_dir=str(build / "media" / name), dry_run=mode == "check", output_file=name))
-    config.frame_height, config.frame_width = 8.0, 8.0 * 16 / 9
+    from mathvideo.theme import W, H
+    config.frame_height, config.frame_width = H, W
     try:
         import importlib.util
         spec = importlib.util.spec_from_file_location("lesson", path)
@@ -140,8 +149,9 @@ def sheets(res, build):
     out = build / "sheets"
     shutil.rmtree(out, ignore_errors=True)
     out.mkdir(parents=True)
-    W, H, B, cols, rows = 640, 360, 26, 3, 4
-    font = ImageFont.load_default(17)
+    wide = os.environ.get("MV_FORMAT") == "wide"
+    W, H, B, cols, rows = (640, 360, 26, 3, 4) if wide else (360, 640, 24, 5, 2)
+    font = ImageFont.load_default(17 if wide else 13)
     files = []
     for p in range(0, len(shots), cols * rows):
         page = shots[p:p + cols * rows]
@@ -149,7 +159,7 @@ def sheets(res, build):
         d = ImageDraw.Draw(im)
         for i, (n, s) in enumerate(page):
             x, y = (i % cols) * W, (i // cols) * (H + B)
-            d.text((x + 6, y + 3), f"{n} {s['t']}s {s['label']}", fill="black", font=font)
+            d.text((x + 5, y + 3), f"{s['t']}s {n} {s['label']}"[:52], fill="black", font=font)
             im.paste(Image.open(s["file"]).resize((W, H)), (x, y + B))
         f = out / f"sheet_{p // (cols * rows) + 1:02d}.png"
         im.save(f)
@@ -158,7 +168,7 @@ def sheets(res, build):
 
 
 def report(res):
-    bad, total, open_, warned = 0, 0.0, [], 0
+    bad, total, open_, warned, said = 0, 0.0, [], 0, []
     for name, (code, err, rep) in res.items():
         if code:
             bad += 1
@@ -171,8 +181,9 @@ def report(res):
         for s in rep["steps"]:
             if s["status"] in ("unverified", "by hand"):
                 open_.append((name, s))
-            elif s["note"].startswith("needs") or "; needs" in s["note"]:
+            elif "needs " in s["note"]:
                 print(f"     condition at step {s['n']} ({s['shown']}): {s['note']}")
+        said += rep["said"]
         for w in rep["warnings"]:
             warned += 1
             print(f"     warning {w}")
@@ -180,6 +191,10 @@ def report(res):
         print("\nNot verified by machine - re-derive each one yourself before rendering:")
         for n, s in open_:
             print(f"  {n} step {s['n']} [{s['status']}] {s['shown']}   ({s['note']})")
+    if said and total:
+        far = [q["far"] for q in said if q["far"]]
+        print(f"\nwords: {len(said)} sentences, {sum(q['n'] for q in said)} words, {sum(q['n'] for q in said) * 60 / total:.0f} per minute"
+              + (f"; from the words to what they talk about: {sum(far) / len(far):.1f} units on average, {max(far):.1f} at most" if far else ""))
     print(f"\ntotal {int(total // 60)}:{int(total % 60):02d}   errors {bad}   warnings {warned}   unverified {len(open_)}")
     return bad
 
@@ -208,10 +223,12 @@ def main():
     ap.add_argument("scene", nargs="*")
     ap.add_argument("-q", "--quality", choices=QUALITY, default="final")
     ap.add_argument("-o", "--out", type=Path)
+    ap.add_argument("-f", "--format", choices=["tall", "wide"], default="tall")
     ap.add_argument("-j", "--jobs", type=int, default=max(1, min(os.cpu_count() or 2, 8)))
     a = ap.parse_args()
+    os.environ["MV_FORMAT"] = a.format
     path = a.lesson.resolve()
-    build = path.parent / "build" / path.stem
+    build = path.parent / "build" / (path.stem + ("_wide" if a.format == "wide" else ""))
     res = run_all(path, a.scene, a.cmd, a.quality, build, a.jobs)
     bad = report(res)
     if a.cmd == "check":

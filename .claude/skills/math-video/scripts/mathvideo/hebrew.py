@@ -8,7 +8,7 @@ import numpy as np
 from fontTools.pens.basePen import BasePen
 from fontTools.ttLib import TTFont
 from manim import VGroup, VMobject, RIGHT
-from .theme import FONT_FILE, INK, LayoutError
+from .theme import FONT_FILE, INK, NAMES, LayoutError
 from .tex import inline_math, strip_tags
 
 HEB = re.compile(r"[\u0590-\u05FF]")
@@ -16,11 +16,38 @@ _RISK = re.compile(r"[=+*/^<>{}|\\≤≥≠→∞√∑∫∈\[\]]|\d[.,]\d|(?<!
 MAX_INLINE = 9
 
 
+_COLOURED = re.compile(r"\{(\w+)\|([^{}|]*)\}")
+
+
+def plain(text):
+    """The sentence without colour marks: '{K|קינטית}' -> 'קינטית'."""
+    return _COLOURED.sub(r"\2", text)
+
+
+def _words(text):
+    """Splits into words, each a list of (piece, colour key or None). Spaces inside $...$ do not split."""
+    runs, at = [], 0
+    for m in _COLOURED.finditer(text):
+        runs += [(text[at:m.start()], None), (m.group(2), m.group(1))]
+        at = m.end()
+    runs.append((text[at:], None))
+    words, open_ = [], False
+    for run, key in runs:
+        for tok in re.findall(r"\s+|\$[^$]*\$|[^\s$]+", run):
+            if tok.isspace():
+                open_ = False
+                continue
+            if not open_:
+                words.append([])
+                open_ = True
+            words[-1].append((tok, key))
+    return words
+
+
 def lint(text):
     """Problems that make a Hebrew line hard to read. Empty list = fine."""
-    out = []
-    plain = re.sub(r"\$[^$]*\$", " ", text)
-    m = _RISK.search(plain)
+    out, text = [], plain(text)
+    m = _RISK.search(re.sub(r"\$[^$]*\$", " ", text))
     if m:
         out.append(f"raw math '{m.group(0)}' in the Hebrew line; wrap it as $...$ : {text}")
     for tok in re.findall(r"\$([^$]*)\$", text):
@@ -75,22 +102,27 @@ def _text_piece(s, size, color, weight):
 
 
 class He(VGroup):
-    """He("נציב את $x$", size=34, width=12). Lines wrap at `width`; .lines holds one VGroup per line."""
+    """He("נציב את $x$", size=34, width=12). Lines wrap at `width`; .lines holds one VGroup per line.
+    {key|words} colours words; palette says which colour each key is."""
 
     def __init__(self, text, size=34, color=INK, weight="NORMAL", width=12.5, align="center",
-                 max_lines=None, leading=1.75):
+                 max_lines=None, leading=1.75, palette=None):
         super().__init__()
-        self.text = text
+        self.text = plain(text)
+        palette = {**NAMES, **(palette or {})}
         em = size / 48 * 0.52
         space = em * 0.52
         words = []
-        for raw in re.findall(r"(?:\$[^$]*\$|[^\s$])+", text):
+        for raw in _words(text):
             pieces, x = VGroup(), 0.0
-            for part in re.findall(r"\$[^$]*\$|[^$]+", raw):
+            for part, key in raw:
+                if key is not None and key not in palette:
+                    raise LayoutError(f"'{{{key}|...}}': no such colour; use {', '.join(palette)}")
+                tint = palette[key] if key is not None else color
                 if part.startswith("$"):
-                    mob, base = inline_math(part[1:-1], size * 1.12, color)
+                    mob, base = inline_math(part[1:-1], size * 1.12, tint)
                 else:
-                    mob, base = _text_piece(part, size, color, weight), 0.0
+                    mob, base = _text_piece(part, size, tint, weight), 0.0
                 if not len(mob):
                     continue
                 gap = em * 0.1 if len(pieces) else 0
@@ -131,5 +163,5 @@ class He(VGroup):
 
 def reading_time(text):
     """Seconds a student needs to read a line without rushing."""
-    n = len(re.sub(r"\$[^$]*\$", " x ", text).split())
+    n = len(re.sub(r"\$[^$]*\$", " x ", plain(text)).split())
     return max(1.5, 0.7 + 0.36 * n)

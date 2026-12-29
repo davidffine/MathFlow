@@ -65,11 +65,12 @@ class Plan:
         return AnimationGroup(*anims, run_time=run_time), movers
 
 
-def plan(A, B, arcs=(), extra=None, merge=None, split=None, drop=None, gone=()):
+def plan(A, B, arcs=(), extra=None, merge=None, split=None, drop=None, gone=(), born=None):
     """arcs: names that fly in an arc.
     extra: another Eq (a rule card, a pinned formula) that supplies parts missing in A.
     merge: {"new": ["old1","old2"]}   split: {"old": ["new1","new2"]}   drop: {"new name": direction}
-    gone: names in A that disappear even if B still has a part with that name"""
+    gone: names in A that disappear even if B still has a part with that name
+    born: {"new name": object} parts that fly out of an object on screen, such as the mark at the end of the line"""
     P = Plan()
     ua, ub = set(), set()
     merge, split, drop = merge or {}, split or {}, drop or {}
@@ -77,6 +78,13 @@ def plan(A, B, arcs=(), extra=None, merge=None, split=None, drop=None, gone=()):
         for i in (i for occ in A.indices(n) for i in occ):
             ua.add(i)
             P.outs.append(A[i])
+
+    for n, src in (born or {}).items():
+        for occ in B.tags.get(n, []):
+            c = VGroup(*[B[j] for j in occ]).get_center()
+            for j in occ:
+                ub.add(j)
+                P.move(B[j].copy().shift(src.get_center() - c), B[j], 0.35)
 
     def arc(n, ga, gb):
         if n not in arcs:
@@ -116,7 +124,7 @@ def plan(A, B, arcs=(), extra=None, merge=None, split=None, drop=None, gone=()):
                         P.move(B[j].copy().shift(d).set_opacity(0), B[j])
 
     # named parts, innermost names first so that a nested part keeps its own identity
-    names = sorted((n for n in B.tags if A.has(n) or (extra is not None and extra.has(n))),
+    names = sorted((n for n in B.tags if n not in (born or {}) and (A.has(n) or (extra is not None and extra.has(n)))),
                    key=lambda n: min(map(len, B.tags[n])))
     for n in names:
         src = A if A.has(n) else extra

@@ -46,7 +46,7 @@ class Energy(Plot):
         self.strip_kind, self.xup, self.left_, self.m, self.zero = strip, xup, left, m, zero
         self.tks = VGroup(*[self._tick_mark(v, tex, True) for v, tex in xt], *[self._tick_mark(v, tex, False) for v, tex in yt])
         z = self._zone(y, strip)
-        self.strip_y = z.y1 + 0.5
+        self.strip_y = z.y1 + self._lift_strip()
         super().__init__(scene, x=x, y=y, zone=z, ticks=0, names=names, cross=self._cross(x, y), show=False)
         self.f, self.domain, self.color_ = fn(U), domain or x, color
         self.E, self.line, self.live, self.names_, self.twin, self.curve_ = None, None, None, None, None, None
@@ -74,7 +74,11 @@ class Energy(Plot):
         xs, ys = [t[1] for t in ticks if t.on_x], [t[1] for t in ticks if not t.on_x]
         room = max([t.height for t in xs], default=0) if low_axis(y) and not self.xup else 0
         margin = max(0.0, max([t.width for t in ys], default=0) - 0.1)
-        return T.Zone(z.x0 + margin, z.x1, z.y0 + max(0.3 if xs else 0, room + 0.02), z.y1 - (1.35 if strip else 0))
+        return T.Zone(z.x0 + margin, z.x1, z.y0 + max(0.3 if xs else 0, room + 0.02), z.y1 - (0.85 + self._lift_strip(strip) if strip else 0))
+
+    def _lift_strip(self, strip=None):
+        """How high above the axes the drawing sits. A planet is round and stands over the name of the axis."""
+        return 0.8 if (strip or self.strip_kind) == "planet" else 0.5
 
     def _cross(self, x, y):
         return x[0] if self.left_ else 0.0, 0.0 if y[0] <= 0 <= y[1] else y[0]
@@ -124,7 +128,6 @@ class Energy(Plot):
 
     def reshape(self, U, domain=None, run_time=2.0):
         """The curve bends into another U(x), on the same axes. A body on it rides along."""
-        self.scene._own_words()
         f0, f1, d0, d1 = self.f, fn(U), self.domain, domain or self.domain
 
         def step(k):
@@ -136,7 +139,6 @@ class Energy(Plot):
 
     def view(self, x=None, y=None, domain=None, xt=None, yt=None, run_time=2.2):
         """Zooms the same graph to other axis ranges. xt / yt: the ticks to have at the end (default: the present ones)."""
-        self.scene._own_words()
         x, y, domain = x or self.x, y or self.y, domain or self.domain
         want = [(v, tex, True) for v, tex in xt] if xt is not None else [(t.v, t.tex, True) for t in self.tks if t.on_x]
         want += [(v, tex, False) for v, tex in yt] if yt is not None else [(t.v, t.tex, False) for t in self.tks if not t.on_x]
@@ -156,7 +158,7 @@ class Energy(Plot):
         low, high = self.at(self.x[0], self.y[0]), self.at(self.x[1], self.y[1])
         low1, high1 = o + [ux * x[0], uy * y[0], 0], o + [ux * x[1], uy * y[1], 0]
         now = (low, high, np.array([*self.x, *self.y, *self.domain, self.ax_x, self.ax_y, self.strip_y]))
-        end = (low1, high1, np.array([*x, *y, *domain, *self._cross(x, y), z.y1 + 0.5]))
+        end = (low1, high1, np.array([*x, *y, *domain, *self._cross(x, y), z.y1 + self._lift_strip()]))
 
         def step(k):
             a, b, q = [u + (w - u) * k for u, w in zip(now, end)]
@@ -238,8 +240,12 @@ class Energy(Plot):
             self.line = self.E = None
 
     def set_level(self, E, label=None, run_time=2.0, below=None):
-        """Raises or lowers the energy line; the kinetic bar of the body changes with it. below: moves its name under the line."""
-        self.scene._own_words()
+        """Raises or lowers the energy line; the kinetic bar of the body changes with it. below: moves its name under the line.
+        The turning points of the old level leave, because they are no longer turning points."""
+        gone = [t for t in getattr(self, "turns", []) if t in self.submobjects] if abs(E - self.qe.get_value()) > 1e-9 else []
+        self.turns = []
+
+        def move(): return [self.qe.animate.set_value(E), *[FadeOut(t) for t in gone]]
         old = self.line[1] if len(self.line) > 1 else None
         E0, g = self.qe.get_value(), self.line
         if old is not None and below is not None and abs(E - E0) > 1e-9:
@@ -247,10 +253,12 @@ class Energy(Plot):
 
             def slide(_):
                 g.off = a + (b - a) * (self.qe.get_value() - E0) / (E - E0)
-            self._go(lambda: [self.qe.animate.set_value(E)], run_time, "energy changes", also=[(Mobject(), slide)])
+            self._go(move, run_time, "energy changes", also=[(Mobject(), slide)])
             g.off = b
         else:
-            self._go(lambda: [self.qe.animate.set_value(E)], run_time, "energy changes")
+            self._go(move, run_time, "energy changes")
+        self.remove(*gone)
+        self.scene.remove(*gone)
         self.E = E
         if label and old is not None:
             new = _lab(label, 36, old.color).move_to(old, aligned_edge=RIGHT)
@@ -273,6 +281,8 @@ class Energy(Plot):
             g.add(self._dropped(q, E, tex, color))
         self.scene.play(*[FadeIn(q) for q in g], run_time=0.7)
         self.add(g)
+        if self.E is not None and abs(E - self.E) < 1e-9:
+            self.turns = [*getattr(self, "turns", []), g]
         return g
 
     def _dropped(self, x, y, tex, color):
@@ -520,7 +530,6 @@ class Energy(Plot):
         """Real motion under U. Starts at x0 with v0, or with the speed that the level E gives there (at rest if E = U).
         Stops after `turns` reversals, at x = `until`, when the body leaves the axes, or after tmax.
         friction > 0 takes energy out, and the level line sinks with it."""
-        self.scene._own_words()
         x0 = self.qx.get_value() if x0 is None else x0
         if v0 is None:
             v0 = dir * math.sqrt(max(0.0, 2 * (self.qe.get_value() - self.f(x0)) / self.m))

@@ -62,6 +62,22 @@ def strip_tags(tex):
     return _walk(tex, lambda name, body: body + " ")
 
 
+def tag_text(tex, name):
+    """What stands inside each @name{...}, as plain LaTeX."""
+    return [strip_tags(tex[m.end():_close(tex, m.end())]).strip() for m in _TAG.finditer(tex) if m.group(1) == name.partition(".")[0]]
+
+
+def under_bar(tex, name):
+    """True when a part with this name stands in the denominator of a fraction."""
+    spots = [m.start() for m in _TAG.finditer(tex) if m.group(1) == name.partition(".")[0]]
+    for m in re.finditer(r"\\[dt]?frac\s*\{", tex):
+        top = _close(tex, m.end())
+        low = tex.find("{", top)
+        if low >= 0 and any(low <= q <= _close(tex, low + 1) for q in spots):
+            return True
+    return False
+
+
 def _expand(tex):
     ids = {}
 
@@ -75,6 +91,7 @@ def _expand(tex):
 
 # ---- glyph identity ------------------------------------------------------------------------
 _REGISTRY = []
+_SIGNS = set()
 
 
 def _normal(points):
@@ -133,6 +150,14 @@ class Eq(VGroup):
         for i, g in enumerate(self.submobjects):
             g.set_color(self.base[i])
         return self
+
+    def relation(self):
+        """x of the sign that ties the two sides together (=, <, ...), or None."""
+        if not _SIGNS:
+            _SIGNS.update(glyph_class(g) for g in SingleStringMathTex(r"= \approx \le \ge < >", tex_template=TEMPLATE).family_members_with_points())
+        found = [g for g, c in zip(self.submobjects, self.classes) if c in _SIGNS]
+        wide = max((g.width for g in found), default=0)
+        return next((g.get_x() for g in found if g.width > 0.8 * wide), None)
 
     def has(self, name): return name in self.tags
 
