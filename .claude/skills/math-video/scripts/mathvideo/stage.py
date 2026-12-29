@@ -366,8 +366,9 @@ class Lesson(Scene):
         inside.move_to(panel.get_center())
         words.align_to(panel, RIGHT).shift(LEFT * 0.25)
         card = VGroup(panel, words, *([eq] if eq else []))
-        if self.card is not None:
+        if self.card is not None or not self._new_words:      # after a step, the caption is read first
             self._read()
+        if self.card is not None:
             self._leave(self.card)
         self.card, self.card_eq, self._card_pinned = card, eq, pin
         self._card_look = eq.copy() if eq else None        # as it will look when it has landed
